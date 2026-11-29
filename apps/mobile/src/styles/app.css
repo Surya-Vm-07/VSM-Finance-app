@@ -1,0 +1,165 @@
+@import 'tailwindcss';
+
+/* Fonts are bundled by Vite from node_modules: no runtime network calls. */
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource/noto-sans-tamil/400.css';
+@import '@fontsource/noto-sans-tamil/600.css';
+@import '@fontsource/noto-sans-tamil/700.css';
+
+/* Dark mode follows data-theme on <html>, which theme.ts resolves from the
+   user's choice or the OS preference. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* ---------------------------------------------------------------- tokens
+   Prototype palette, kept exact for continuity. Contrast (WCAG AA, 4.5:1 for
+   text) verified for ink/muted on canvas and card in both themes. */
+:root {
+  --vsm-canvas: #eef2f8;
+  --vsm-card: #ffffff;
+  --vsm-ink: #14203a;
+  --vsm-muted: #4f5b73;
+  --vsm-line: #d5ddeb;
+  --vsm-primary: #2b4c8c;
+  --vsm-on-primary: #ffffff;
+  --vsm-tint: #c9daf8;
+  --vsm-paid: #ffe599;
+  --vsm-balance: #b6d7a8;
+  --vsm-ok: #1f7a3e;
+  --vsm-danger: #b3261e;
+  --vsm-warn: #8a5208;
+  --vsm-whatsapp: #128c4a;
+  --vsm-hover: #f4f7fc;
+  --vsm-focus: #2b4c8c;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --vsm-canvas: #0d1424;
+  --vsm-card: #151e33;
+  --vsm-ink: #e8eefc;
+  --vsm-muted: #a3afca;
+  --vsm-line: #2a3754;
+  --vsm-primary: #8fb0f2;
+  --vsm-on-primary: #0d1424;
+  --vsm-tint: #27406e;
+  --vsm-paid: #5c4a10;
+  --vsm-balance: #24502f;
+  --vsm-ok: #6fd49a;
+  --vsm-danger: #ff8a80;
+  --vsm-warn: #f0b45a;
+  --vsm-whatsapp: #3ccf7a;
+  --vsm-hover: #1b2640;
+  --vsm-focus: #8fb0f2;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--vsm-canvas);
+  --color-card: var(--vsm-card);
+  --color-ink: var(--vsm-ink);
+  --color-muted: var(--vsm-muted);
+  --color-line: var(--vsm-line);
+  --color-primary: var(--vsm-primary);
+  --color-on-primary: var(--vsm-on-primary);
+  --color-tint: var(--vsm-tint);
+  --color-paid: var(--vsm-paid);
+  --color-balance: var(--vsm-balance);
+  --color-ok: var(--vsm-ok);
+  --color-danger: var(--vsm-danger);
+  --color-warn: var(--vsm-warn);
+  --color-whatsapp: var(--vsm-whatsapp);
+  --color-hover: var(--vsm-hover);
+  --color-focus: var(--vsm-focus);
+
+  --font-display: 'Bricolage Grotesque Variable', 'Instrument Sans Variable', 'Noto Sans Tamil', system-ui, sans-serif;
+  --font-sans: 'Instrument Sans Variable', 'Noto Sans Tamil', system-ui, sans-serif;
+
+  --spacing-touch: 3rem; /* 48dp minimum target */
+  --spacing-rail: 15rem; /* 240px tablet rail */
+  --breakpoint-wide: 51.25rem; /* 820px */
+}
+
+/* ---------------------------------------------------------------- base */
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background: var(--vsm-canvas);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--vsm-canvas);
+    color: var(--vsm-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+    /* Android 15+/16 draws edge-to-edge: keep content clear of system bars. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  :lang(ta) body,
+  :lang(ta) {
+    /* Tamil glyphs need more vertical room to stay legible. */
+    line-height: 1.65;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+    margin: 0;
+  }
+
+  /* 16px minimum stops the WebView from zooming into focused fields. */
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-size: max(16px, 1rem);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--vsm-focus);
+    outline-offset: 2px;
+  }
+}
+
+@utility num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes vsm-shake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(3px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
+
+@utility animate-shake {
+  animation: vsm-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
