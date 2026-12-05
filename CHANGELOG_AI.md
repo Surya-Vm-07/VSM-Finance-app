@@ -53,6 +53,16 @@ module id carries `?v=<hash>`, which the file regex rejected. Fixed both (exclud
 query). Earlier e2e runs used `vite preview`, so dev mode was never exercised. Verified in headless Chromium on both
 `vite dev` and `vite preview`: local sign-in → PIN setup → Security screen → lock → unlock → Verify, zero console errors.
 
+**Bug fix, round 2 (the developer still saw the error on macOS / Opera GX after the config fix):** a fix that depends
+on Vite's transform pipeline and cache state is fragile. Added `apps/mobile/src/db/sqliteWasmCompat.ts`, loaded only on
+the browser target before `FastSQL.connect`: it gives the exported promiser a `.v2` pointing at itself, at runtime, so
+it works pre-bundled or not, in any cache state. `@sqlite.org/sqlite-wasm` is now an explicit dependency (pinned to the
+version fast-sql pins). Proven with the Vite plugin **and** the `optimizeDeps` exclude both removed.
+Also found: a first run that crashed after the PIN was saved never ran first-open setup (org kv, local `Main` branch),
+because setup ran only when `firstRun`. `bootstrapLocalData` now runs on every open and is a no-op once
+`identity.org_id` exists; a resumed setup is audited as `vault.provisioned.resumed`. Verified the developer's exact
+path in one persistent Chromium profile: broken build → set PIN → crash; fixed build → reload → PIN → Security → Verify.
+
 ---
 
 ## 2026-12-05 · Claude Code · Handoff ecosystem, loan engine, AI engine, acceptance suites

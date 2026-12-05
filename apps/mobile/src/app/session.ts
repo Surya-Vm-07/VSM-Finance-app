@@ -254,7 +254,8 @@ export class Session {
   private async open(key: DataKey, firstRun: boolean): Promise<void> {
     try {
       const db = await openDatabase(key);
-      if (firstRun) await this.bootstrapLocalData(db);
+      // Idempotent: also completes a first run that crashed after the PIN was saved.
+      await this.bootstrapLocalData(db, firstRun);
       this.stopAutoLock?.();
       this.stopAutoLock = watchBackgroundLock(() => void this.lock());
       const status = await this.vault.status();
@@ -266,12 +267,20 @@ export class Session {
     }
   }
 
-  /** Local-only orgs need a branch row before any loan can be created. */
-  private async bootstrapLocalData(db: OpenDatabase): Promise<void> {
+  /**
+   * First-open setup: record the org and, for local-only orgs, create the
+   * branch row every loan needs. Runs on every open and does nothing once
+   * `identity.org_id` is stored, so a first run interrupted after the vault
+   * was provisioned (crash, closed tab, engine error) is completed on the
+   * next unlock instead of leaving the database half set up.
+   */
+  private async bootstrapLocalData(db: OpenDatabase, firstRun: boolean): Promise<void> {
     const id = this.identity;
     if (!id) return;
     await db.driver.transaction(async (tx) => {
-      await tx.run(`INSERT INTO kv (key, value) VALUES ('identity.org_id', ?) ON CONFLICT (key) DO NOTHING`, [id.orgId]);
+      const done = await tx.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'identity.org_id'`);
+      if (done) return;
+      await tx.run(`INSERT INTO kv (key, value) VALUES ('identity.org_id', ?)`, [id.orgId]);
       if (id.mode === 'local') {
         const has = await tx.get<{ n: number }>('SELECT count(*) AS n FROM branches WHERE org_id = ?', [id.orgId]);
         if (!has?.n) {
@@ -286,7 +295,7 @@ export class Session {
       await tx.run('INSERT INTO local_audit (at, actor_id, action, detail) VALUES (?, ?, ?, ?)', [
         toIsoTimestamp(),
         id.userId,
-        'vault.provisioned',
+        firstRun ? 'vault.provisioned' : 'vault.provisioned.resumed',
         JSON.stringify({ device: this.device?.id ?? null }),
       ]);
     });

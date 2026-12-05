@@ -31,6 +31,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
  */
 export async function openFastSqlBackend(key: string): Promise<RawBackend> {
   const native = Capacitor.isNativePlatform();
+  if (!native) (await import('./sqliteWasmCompat')).ensurePromiserV2();
   const conn: SQLConnection = await withTimeout(
     FastSQL.connect({
       database: DB_NAME,
