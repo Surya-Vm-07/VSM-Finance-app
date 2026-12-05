@@ -166,3 +166,14 @@ describe('positions', () => {
     expect(list[0]!.position.status).toBe('OVERDUE');
   });
 });
+
+describe('collectedOn', () => {
+  it("counts today's payments in force: a reversed payment and another org's money do not count", async () => {
+    const rec = await loans.create(owner, input());
+    const p1 = await ledger.recordPayment(owner, { loanId: rec.id, amountMinor: 12_000 as Minor, mode: 'CASH', valueDate: today() });
+    await ledger.recordPayment(owner, { loanId: rec.id, amountMinor: 3_000 as Minor, mode: 'UPI', valueDate: today() });
+    await ledger.reverse(owner, { parentId: p1.id, reason: 'wrong loan' });
+    expect(await loans.collectedOn(owner, today())).toEqual({ count: 1, totalMinor: 3_000 });
+    expect(await loans.collectedOn(ctx('OWNER', null, OTHER_ORG), today())).toEqual({ count: 0, totalMinor: 0 });
+  });
+});

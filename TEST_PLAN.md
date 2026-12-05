@@ -12,7 +12,7 @@ npm run typecheck && npm test
 npm run test:acceptance
 ```
 
-## 1. Inventory (203 tests, all passing at the time of writing)
+## 1. Inventory (236 tests, all passing at the time of writing)
 
 | Project | File | Tests | Covers |
 |---|---|---|---|
@@ -20,6 +20,7 @@ npm run test:acceptance
 | shared | `packages/shared/test/time.test.ts` | 6 | IsoDate math, month clamping, Sunday counting, loose date parsing |
 | shared | `packages/shared/test/ledger.test.ts` | 8 | canonical string, escaping, chain verification |
 | mobile | `apps/mobile/test/ledgerRepository.test.ts` | 14 | migrations, chain, 25-way concurrency, RBAC, reversals, rebase |
+| mobile | `apps/mobile/test/loanRepository.test.ts` | 19 | planLoan exactness and refusals, create atomicity (no orphan borrower), input cleaning, role rules, cross-org probes, list order, `collectedOn` ignores reversed and foreign money |
 | mobile | `apps/mobile/test/vault.test.ts` | 14 | key slots, lockout, wipe, biometric invalidation |
 | mobile | `apps/mobile/test/i18n.test.ts` | 3 | en/ta key parity, placeholder parity |
 | mobile | `apps/mobile/test/syncScheduler.test.ts` | 6 | when sync runs (unlock, tick, online, Sync now); stop() waits, bounded by grace |
@@ -28,8 +29,16 @@ npm run test:acceptance
 | acceptance | `tests/unit/ledgerHashChain.test.ts` | 9 | append-only, compensating reversal, tamper detection |
 | acceptance | `tests/unit/syncOutbox.test.ts` | 7 | outbox persistence and atomicity, idempotency, conflict rebase, watermark |
 | acceptance | `tests/integration/syncManager.test.ts` | 13 | production SyncManager against the real RPCs: push, pull, lost ack, backoff, refusal, convergence, tamper |
+| acceptance | `tests/integration/serverUpsert.test.ts` | 8 | `sync_upsert`: insert, DUPLICATE replay, agent refused, stale version → CONFLICT, terms immutable, cross-tenant replay, malformed items isolated, branch-transfer visibility + history deps |
+| acceptance | `tests/integration/loanSync.test.ts` | 6 | phone → server → fresh phone (identical position and chain), lost ack, loan-number clash renumbering, revoked device, agent cannot lend, transfer then collect in the new branch |
 | acceptance | `tests/unit/aiEngine.test.ts` | 49 | risk ranking, nudges and PII, copilot guard (40 injection cases), scoped execution |
 | acceptance | `tests/security/rlsAndAuth.test.ts` | 11 | lockout escalation, tenant isolation (server and device), VSM02, append-only |
+
+### Browser flow (manual script, not in CI)
+Playwright against `vite dev` and `vite preview` at 390 px and 1100 px, en and ta: first-run sign-in → PIN →
+New loan (preview line checked) → create → collect ₹120 by UPI → ₹50,000 asks for overpayment confirmation →
+reverse with a reason → list → search miss. Pass criteria: every step, zero console errors or warnings, no
+horizontal overflow. Turning this into a committed e2e suite is open.
 
 ## 2. Unit and integration cases
 

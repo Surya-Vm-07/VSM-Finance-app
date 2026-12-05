@@ -16,6 +16,7 @@ import { getDeviceIdentity, type DeviceIdentity } from '../platform/device';
 import { createSecureStore, type BiometricPrompt, type SecureStore } from '../platform/secureStore';
 import { watchBackgroundLock } from '../security/autoLock';
 import { Vault, type BiometricUnlockResult, type DataKey, type PinUnlockResult, type VaultStatus } from '../security/vault';
+import type { LoanContext } from '../db/repositories/loanRepository';
 import { SyncManager, type SyncReport } from '../sync/syncManager';
 import { SyncScheduler } from '../sync/syncScheduler';
 import { SupabaseTransport } from '../sync/transport';
@@ -120,6 +121,14 @@ export class Session {
     this.syncScheduler = null;
     this.syncManager = null;
     await s?.stop();
+  }
+
+  /** Who is acting, for repositories. Only valid while unlocked. */
+  loanContext(): LoanContext {
+    const id = this.identity;
+    const device = this.device;
+    if (!id || !device || this.phase.name !== 'unlocked') throw new Error('Not unlocked');
+    return { orgId: id.orgId, userId: id.userId, deviceId: device.id, role: id.role, timeZone: id.timeZone, branchId: id.branchId };
   }
 
   get hardwareBacked(): boolean {

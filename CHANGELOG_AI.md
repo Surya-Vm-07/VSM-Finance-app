@@ -5,6 +5,51 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-05 · Claude Code · Loan creation, borrower/loan sync, branch-transfer fix, loan screens
+
+**Asked:** "it works. now we are working with the rest of the app." Built the core field flow end to end:
+create a borrower and loan on the phone, sync it, list loans, collect, passbook, reverse.
+
+**Added: data layer and sync** (commit 8b48d4e)
+- `supabase/migrations/005_loans_upsert_transfer.sql`:
+  - `repayment_method` enum and column;
+  - `ledger_select` and `borrowers_select` follow the loan's current branch (fixes debt #2);
+  - `sync_pull` deps carry a moved loan's older entries;
+  - `sync_upsert(jsonb)` (INVOKER, ≤200 items, `row_version` optimistic concurrency, mutable columns only), with
+    `app.find_mutation` / `app.record_mutation` (DEFINER, `search_path = ''`, membership checked first).
+- Device migration 002 (`repayment_method`, outbox index); `LoanRepository` (planLoan, create in one tx with outbox
+  UPSERT and audit, list most urgent first, get with schedule + passbook, borrower search, `suggestLoanNo`,
+  `collectedOn`); role rules mirror RLS.
+- `SyncManager`: upsert phase before the ledger push; ledger push only for loans the server has; a pull clash on
+  `loan_no` renames the local unsynced loan (`loan.renumbered`) instead of failing every sync.
+- Tests: `loanRepository.test.ts` (19), `serverUpsert.test.ts` (8), `loanSync.test.ts` (6).
+
+**Added: UI**
+- `router.tsx`: bottom tabs below 820 px, side rail above (inline SVG icons, no icon font); routes `/loans`,
+  `/loans/new`, `/loans/$loanId`; `/` redirects to `/loans`.
+- `LoansScreen`: due today / overdue / collected today, search by name, phone or number, not-synced marker.
+- `NewLoanScreen`: new or existing borrower, all terms, first due date follows loan date and frequency until edited,
+  live schedule preview from `planLoan`, errors mapped to fields from `LoanError.field`.
+- `LoanScreen`: position, collect (pre-filled amount, Cash/UPI/Bank, overpayment second confirm), passbook with
+  reversed rows struck through, inline reversal with reason, collapsible schedule with paid/part-paid state.
+- `Session.loanContext()`; 125 keys in `en.json` and `ta.json`.
+
+**Found while building**
+- A loan-number clash on pull hit the UNIQUE constraint, so every sync on that phone failed. Fixed (renumbering).
+- Browser check caught a stale "more than the outstanding balance" error left on screen after editing the amount
+  past the overpayment prompt. Fixed (mutation reset on edit).
+
+**Verified:** `npm run typecheck` clean. `npm test` **236/236**. `npm run test:acceptance` 124/124. Mutation test:
+reverting the `ledger_select` change fails the transfer test. Playwright (390 px and 1100 px, en and ta) on
+`vite dev` and on the production build via `vite preview`: create → collect → overpayment prompt → reverse → list →
+search; no console errors, no horizontal overflow.
+
+**Resolved debt:** #2 (branch transfer), #4 (repayment method), #5 (borrower/loan push and creation flow).
+**New debt:** #22 (loan-number renaming notice), #23 (Tamil UI review), #24 ("collected today" is not a cash
+reconciliation), #25 (bundle > 500 KB). **Open:** #3, #6, #16–#21; Gemini items 13–25.
+
+---
+
 ## 2026-12-05 · Claude Code · Production sync engine (push, pull, retry), wired into the app
 
 **Asked:** "proceed": build the real sync engine on my defaults while Gemini's answers are pending.

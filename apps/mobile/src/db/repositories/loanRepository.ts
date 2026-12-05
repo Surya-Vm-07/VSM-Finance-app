@@ -364,6 +364,16 @@ export class LoanRepository {
     return { ...rec, position, schedule, entries, passbook };
   }
 
+  /** Payments in force (not reversed) with this value date: the day's collection. */
+  async collectedOn(ctx: LoanContext, date: IsoDate): Promise<{ count: number; totalMinor: Minor }> {
+    const r = await this.db.get<{ n: number; total: number | null }>(
+      `SELECT count(*) AS n, sum(e.amount_minor) AS total FROM ledger_entries e
+        WHERE e.org_id = ? AND e.kind = 'PAYMENT' AND e.value_date = ?
+          AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.parent_txn_id = e.id AND r.kind = 'REVERSAL')`,
+      [ctx.orgId, date]);
+    return { count: r?.n ?? 0, totalMinor: (r?.total ?? 0) as Minor };
+  }
+
   /** One pending UPSERT per row is enough: the push sends the row as it is at push time. */
   private async enqueueUpsert(tx: SqlExecutor, entity: 'borrower' | 'loan', id: Uuid, at: string): Promise<void> {
     const pending = await tx.get(
