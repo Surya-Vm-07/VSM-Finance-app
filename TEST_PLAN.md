@@ -130,5 +130,6 @@ npm run test:acceptance
 ## 4. Gaps (tracked in HANDOFF.md)
 - Sync after a branch transfer is not tested because it fails today (HANDOFF debt #2). Add the test with the RLS fix.
 - No test for watermark reset on membership change (debt #3); the feature does not exist yet.
+- The browser smoke flow (sign-in → PIN → lock → unlock → Verify) is run by hand with Playwright, on **both** `vite dev` and `vite preview`; it is not in CI. A dev-only startup bug slipped through because only `preview` was checked.
 - No UI tests for the Step 5 screens (they don't exist yet). Plan: Playwright against `vite preview` with the production CSP, reusing the Step 2 e2e harness.
 - There is no Excel import/export yet, so no tests for it.

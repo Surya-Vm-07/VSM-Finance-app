@@ -32,7 +32,8 @@ function fastSqlWebPromiserFix(): Plugin {
     name: 'vsm-fast-sql-web-promiser-fix',
     enforce: 'pre',
     transform(code, id) {
-      if (!/@capgo[\\/]capacitor-fast-sql[\\/]dist[\\/]esm[\\/]web\.js$/.test(id)) return null;
+      // `vite dev` serves dependencies with a `?v=<hash>` query; `vite build` does not.
+      if (!/@capgo[\\/]capacitor-fast-sql[\\/]dist[\\/]esm[\\/]web\.js(\?.*)?$/.test(id)) return null;
       if (!code.includes(needle)) {
         this.warn('fast-sql web.js changed upstream; promiser patch no longer applies (remove this plugin if fixed)');
         return null;
@@ -64,7 +65,10 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ['@sqlite.org/sqlite-wasm'],
+    // fast-sql must not be pre-bundled: esbuild's dependency optimiser bypasses
+    // Vite plugin transforms, so fastSqlWebPromiserFix would never run in `vite dev`
+    // and the browser preview would fail with "sqlite3Worker1Promiser.v2 is not a function".
+    exclude: ['@sqlite.org/sqlite-wasm', '@capgo/capacitor-fast-sql'],
   },
   build: {
     target: 'es2023',

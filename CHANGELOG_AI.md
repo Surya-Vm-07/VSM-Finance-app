@@ -46,6 +46,13 @@ lost-ack test fail; restored, byte-identical.
 
 **Follow-up (same day):** `npm audit fix` bumped `minimatch` 11.0.9 → 11.0.10 (low). The high `tar@7` advisory stays; it is pinned by `@capacitor/cli@8` (debt #21). Tests 203/203.
 
+**Bug fix (reported by the developer, `npm run dev` on macOS):** the browser preview died after PIN setup with
+`sqlite3Worker1Promiser.v2 is not a function`. The fast-sql promiser patch in `vite.config.ts` only ever ran in
+`vite build`: in dev, (1) esbuild pre-bundled `@capgo/capacitor-fast-sql`, skipping plugin transforms, and (2) the
+module id carries `?v=<hash>`, which the file regex rejected. Fixed both (exclude from `optimizeDeps`; regex accepts a
+query). Earlier e2e runs used `vite preview`, so dev mode was never exercised. Verified in headless Chromium on both
+`vite dev` and `vite preview`: local sign-in → PIN setup → Security screen → lock → unlock → Verify, zero console errors.
+
 ---
 
 ## 2026-12-05 · Claude Code · Handoff ecosystem, loan engine, AI engine, acceptance suites
