@@ -14,9 +14,11 @@
   "scripts": {
     "dev": "npm run dev -w @vsm/mobile",
     "build": "npm run build -w @vsm/shared && npm run build -w @vsm/mobile",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p supabase/tests/tsconfig.json",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p supabase/tests/tsconfig.json && tsc -p tests/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:acceptance": "vitest run --project acceptance",
+    "handoff": "bash scripts/generate-handoff.sh",
     "cap:sync": "npm run build && npm run cap:sync -w @vsm/mobile"
   },
   "devDependencies": {

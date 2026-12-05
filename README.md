@@ -4,8 +4,10 @@ Offline-first, multi-tenant micro-finance collection app for Android
 (React 19 + TypeScript + Vite + Tailwind v4 + Capacitor 8, Supabase/PostgreSQL backend,
 SQLCipher on device).
 
-> **Build status:** Steps 1–2 of 6 are complete (scaffolding, database & security layer).
-> Domain engine/sync, AI engine, collection screens and the Android native project follow.
+> **Build status:** Steps 1–2 of 6 are complete (scaffolding, database & security layer), plus the pure
+> loan engine and AI engine. Sync manager, Excel, collection screens and the Android project follow.
+> Live state: [HANDOFF.md](HANDOFF.md) · rules for agents: [CLAUDE.md](CLAUDE.md) ·
+> [ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) · [TEST_PLAN.md](TEST_PLAN.md)
 
 ## Layout
 
@@ -16,10 +18,13 @@ apps/mobile/        React app + Capacitor shell
   src/platform/     Android Keystore / biometric secure store, device identity
   src/cloud/        Supabase client (session in Keystore), identity & onboarding
   src/screens/      Sign-in, create org, PIN setup, lock, security & integrity
-packages/shared/    Integer money, dates, UUIDv7, ledger hash chain (shared with SQL)
+packages/shared/    Integer money, dates, UUIDv7, ledger hash chain (shared with SQL), loan engine
+packages/ai-engine/ Risk scorer, reminder generator (en/ta/tanglish), copilot SQL guardrail
 supabase/
   migrations/       001 schema · 002 RLS · 003 integrity/audit triggers
   tests/            Migrations run in PGlite (real Postgres in WASM) and attacked
+tests/              Cross-package acceptance suites (device DB + PGlite server + engines)
+scripts/            generate-handoff.sh → HANDOFF_BUNDLE.md for external review
 ```
 
 ## Run it
