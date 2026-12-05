@@ -26,6 +26,17 @@ export function App() {
   // Purge decrypted rows from memory whenever the vault locks or wipes.
   useEffect(() => session.onLock(() => queryClient.clear()), [session, queryClient]);
 
+  // A sync run changes what the screens show: refresh status always, data only when rows moved.
+  useEffect(
+    () =>
+      session.onSyncReport((r) => {
+        void queryClient.invalidateQueries({ queryKey: ['sync'] });
+        void queryClient.invalidateQueries({ queryKey: ['outbox'] });
+        if (r.pushed + r.duplicates + r.pulled + r.rebased > 0) void queryClient.invalidateQueries();
+      }),
+    [session, queryClient],
+  );
+
   useEffect(() => {
     void session.boot();
   }, [session]);

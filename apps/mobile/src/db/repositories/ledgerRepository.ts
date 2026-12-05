@@ -153,6 +153,23 @@ function toEntry(r: EntryRow): LedgerEntry {
 
 const opposite = (d: Direction): Direction => (d === 'CREDIT' ? 'DEBIT' : 'CREDIT');
 
+/** Unsynced rows are moved this far up while their slots are re-assigned. */
+const PARK_OFFSET = 1_000_000_000;
+
+/** Where the server stored one of this device's entries. */
+export interface ServerPosition {
+  id: Uuid;
+  chainIndex: number;
+  prevHash: string;
+  entryHash: string;
+  serverSeq: number;
+}
+
+/** Server and device disagree about ledger content: stop, never merge. */
+export class SyncIntegrityError extends Error {
+  override readonly name = 'SyncIntegrityError';
+}
+
 /**
  * Append-only, hash-chained ledger on the encrypted device database.
  *
@@ -315,37 +332,157 @@ export class LedgerRepository {
    */
   async rebaseUnsynced(loanId: Uuid, base: { nextIndex: number; prevHash: string }): Promise<LedgerEntry[]> {
     return this.db.transaction(async (tx) => {
-      const pending = (
-        await tx.all<EntryRow>(
-          `SELECT ${ENTRY_COLUMNS} FROM ledger_entries WHERE loan_id = ? AND server_seq IS NULL ORDER BY chain_index`,
-          [loanId],
-        )
-      ).map(toEntry);
-      if (pending.length === 0) return [];
-      const first = pending[0]!;
-      if (base.nextIndex < first.chainIndex) {
+      const first = await tx.get<{ chain_index: number }>(
+        'SELECT min(chain_index) AS chain_index FROM ledger_entries WHERE loan_id = ? AND server_seq IS NULL',
+        [loanId],
+      );
+      if (first?.chain_index !== null && first?.chain_index !== undefined && base.nextIndex < first.chain_index) {
         throw new Error('Rebase target is behind the local unsynced tail');
       }
-      const moved: LedgerEntry[] = [];
-      let prev = base.prevHash;
-      for (let i = 0; i < pending.length; i++) {
-        const e = { ...pending[i]!, chainIndex: base.nextIndex + i, prevHash: prev };
-        e.entryHash = await computeEntryHash(e);
-        moved.push(e);
-        prev = e.entryHash;
-      }
-      // Highest index first so every target slot is already free.
-      for (let i = moved.length - 1; i >= 0; i--) {
-        const e = moved[i]!;
-        await tx.run('UPDATE ledger_entries SET chain_index = ?, prev_hash = ?, entry_hash = ? WHERE id = ?', [
-          e.chainIndex,
-          e.prevHash,
-          e.entryHash,
-          e.id,
-        ]);
-      }
-      return moved;
+      return this.rebaseTx(tx, loanId, base);
     });
+  }
+
+  /** Entries by id (any loan), in chain order per loan. */
+  async getByIds(ids: readonly string[]): Promise<LedgerEntry[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.all<EntryRow>(
+      `SELECT ${ENTRY_COLUMNS} FROM ledger_entries WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY loan_id, chain_index`,
+      ids,
+    );
+    return rows.map(toEntry);
+  }
+
+  /**
+   * Make one loan's local chain agree with the server, inside the caller's
+   * transaction:
+   *  - `adopt`: entries this device wrote that the server has accepted. The
+   *    server's position (index, prev hash, hash, seq) is taken after checking
+   *    that the local content at that position hashes to the server's hash.
+   *  - `insert`: entries written elsewhere. Each must hash correctly and link
+   *    to the local entry before it.
+   * Any remaining unsynced tail is then re-chained on top of the new head, and
+   * the loan's full chain is re-verified before the caller can commit.
+   * Throws SyncIntegrityError when the server and the device disagree about
+   * the content of an entry: that is tampering or a bug, never a merge.
+   */
+  async applyServerEntries(
+    tx: SqlExecutor,
+    loanId: Uuid,
+    changes: { adopt: readonly ServerPosition[]; insert: readonly LedgerEntry[] },
+    syncedAt: IsoTimestamp,
+  ): Promise<{ adopted: number; inserted: number; rebased: number }> {
+    // 1. Park every unsynced entry far above any real index so server slots are free.
+    await tx.run('UPDATE ledger_entries SET chain_index = chain_index + ? WHERE loan_id = ? AND server_seq IS NULL', [
+      PARK_OFFSET,
+      loanId,
+    ]);
+
+    // 2. Adopt server positions for our own accepted entries.
+    for (const pos of changes.adopt) {
+      const row = await tx.get<EntryRow>(`SELECT ${ENTRY_COLUMNS} FROM ledger_entries WHERE id = ?`, [pos.id]);
+      if (!row || row.loan_id !== loanId) throw new SyncIntegrityError(`Adopted entry ${pos.id} is not on loan ${loanId}`);
+      const local = toEntry(row);
+      if (local.serverSeq !== null) {
+        if (local.entryHash !== pos.entryHash) throw new SyncIntegrityError(`Entry ${pos.id} differs from the server copy`);
+        continue;
+      }
+      const placed = { ...local, chainIndex: pos.chainIndex, prevHash: pos.prevHash };
+      if ((await computeEntryHash(placed)) !== pos.entryHash) {
+        throw new SyncIntegrityError(`Entry ${pos.id} content does not match the server hash`);
+      }
+      await tx.run(
+        'UPDATE ledger_entries SET chain_index = ?, prev_hash = ?, entry_hash = ?, server_seq = ?, synced_at = ? WHERE id = ?',
+        [pos.chainIndex, pos.prevHash, pos.entryHash, pos.serverSeq, syncedAt, pos.id],
+      );
+      await tx.run(`UPDATE sync_outbox SET status = 'DONE', last_error = NULL, updated_at = ? WHERE entity_id = ?`, [
+        syncedAt,
+        pos.id,
+      ]);
+    }
+
+    // 3. Insert entries from other devices, verifying hash and linkage.
+    for (const e of changes.insert) {
+      if (e.loanId !== loanId || e.serverSeq === null) throw new SyncIntegrityError(`Pulled entry ${e.id} is malformed`);
+      if ((await computeEntryHash(e)) !== e.entryHash) {
+        throw new SyncIntegrityError(`Pulled entry ${e.id} fails its hash check`);
+      }
+      const prev =
+        e.chainIndex === 0
+          ? { entry_hash: GENESIS_HASH }
+          : await tx.get<{ entry_hash: string }>(
+              'SELECT entry_hash FROM ledger_entries WHERE loan_id = ? AND chain_index = ?',
+              [loanId, e.chainIndex - 1],
+            );
+      if (!prev || prev.entry_hash !== e.prevHash) {
+        throw new SyncIntegrityError(`Pulled entry ${e.id} does not link to entry ${e.chainIndex - 1}`);
+      }
+      await tx.run(
+        `INSERT INTO ledger_entries (${ENTRY_COLUMNS}, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [
+          e.id, e.orgId, e.branchId, e.loanId, e.chainIndex, e.kind, e.direction, e.amountMinor, e.principalMinor,
+          e.interestMinor, e.mode, e.receiptNo, e.valueDate, e.occurredAt, e.parentTxnId, e.reason,
+          e.geo?.lat ?? null, e.geo?.lng ?? null, e.geo?.accuracyM ?? null, e.collectorId, e.deviceId,
+          e.clientMutationId, e.prevHash, e.entryHash, e.serverSeq, syncedAt,
+        ],
+      );
+    }
+
+    // 4. Re-chain whatever is still unsynced (all parked) on top of the head.
+    const head = await tx.get<{ chain_index: number; entry_hash: string }>(
+      'SELECT chain_index, entry_hash FROM ledger_entries WHERE loan_id = ? AND server_seq IS NOT NULL ORDER BY chain_index DESC LIMIT 1',
+      [loanId],
+    );
+    const moved = await this.rebaseTx(tx, loanId, {
+      nextIndex: head ? head.chain_index + 1 : 0,
+      prevHash: head ? head.entry_hash : GENESIS_HASH,
+    });
+
+    // 5. The whole chain must verify before this transaction may commit.
+    const all = (
+      await tx.all<EntryRow>(`SELECT ${ENTRY_COLUMNS} FROM ledger_entries WHERE loan_id = ? ORDER BY chain_index`, [loanId])
+    ).map(toEntry);
+    const check = await verifyChain(all);
+    if (!check.ok) {
+      throw new SyncIntegrityError(`Loan ${loanId} chain broken at ${check.brokenAt} (${check.reason}) after sync`);
+    }
+    return { adopted: changes.adopt.length, inserted: changes.insert.length, rebased: moved.length };
+  }
+
+  private async rebaseTx(tx: SqlExecutor, loanId: Uuid, base: { nextIndex: number; prevHash: string }): Promise<LedgerEntry[]> {
+    const pending = (
+      await tx.all<EntryRow>(
+        `SELECT ${ENTRY_COLUMNS} FROM ledger_entries WHERE loan_id = ? AND server_seq IS NULL ORDER BY chain_index`,
+        [loanId],
+      )
+    ).map(toEntry);
+    if (pending.length === 0) return [];
+    const moved: LedgerEntry[] = [];
+    let prev = base.prevHash;
+    for (let i = 0; i < pending.length; i++) {
+      const e = { ...pending[i]!, chainIndex: base.nextIndex + i, prevHash: prev };
+      e.entryHash = await computeEntryHash(e);
+      moved.push(e);
+      prev = e.entryHash;
+    }
+    // Two passes through a parking range: no target slot is ever occupied,
+    // whether the tail moves up (conflict) or down (unparking).
+    for (const e of moved) {
+      await tx.run('UPDATE ledger_entries SET chain_index = chain_index + ? WHERE id = ? AND chain_index < ?', [
+        PARK_OFFSET,
+        e.id,
+        PARK_OFFSET,
+      ]);
+    }
+    for (const e of moved) {
+      await tx.run('UPDATE ledger_entries SET chain_index = ?, prev_hash = ?, entry_hash = ? WHERE id = ?', [
+        e.chainIndex,
+        e.prevHash,
+        e.entryHash,
+        e.id,
+      ]);
+    }
+    return moved;
   }
 
   // ------------------------------------------------------------------ internals

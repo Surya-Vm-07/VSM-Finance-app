@@ -7,6 +7,7 @@ import { useI18n } from '../i18n/i18n';
 import { isWeakPin } from '../security/lockoutPolicy';
 import { formatWait } from './LockScreen';
 import type { PinUnlockResult } from '../security/vault';
+import type { SyncReport } from '../sync/syncManager';
 
 type Flow =
   | { kind: 'none' }
@@ -19,6 +20,60 @@ function Row({ label, value, tone }: { label: string; value: string; tone?: 'ok'
       <dt className="text-muted">{label}</dt>
       <dd className={`font-medium ${tone === 'ok' ? 'text-ok' : tone === 'warn' ? 'text-warn' : ''}`}>{value}</dd>
     </div>
+  );
+}
+
+type T = ReturnType<typeof useI18n>['t'];
+
+/** Wall-clock time of an instant in the org's zone, for status lines only. */
+function clock(ms: number, lang: string): string {
+  return new Intl.DateTimeFormat(lang === 'ta' ? 'ta-IN' : 'en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Kolkata',
+  }).format(ms);
+}
+
+function syncLine(r: SyncReport, t: T, lang: string): { tone: 'ok' | 'info' | 'warn' | 'danger'; text: string } {
+  const time = clock(Date.parse(r.finishedAt), lang);
+  switch (r.outcome) {
+    case 'OK':
+      return { tone: 'ok', text: t('security.syncOk', { time, pushed: r.pushed + r.duplicates, pulled: r.pulled }) };
+    case 'DEFERRED':
+      return { tone: 'info', text: t('security.syncDeferred', { time: clock(r.nextAttemptAt ?? Date.now(), lang) }) };
+    case 'OFFLINE':
+      return { tone: 'warn', text: t('security.syncOffline', { time }) };
+    case 'INTEGRITY':
+      return { tone: 'danger', text: t('security.syncIntegrity') };
+    case 'ERROR':
+      return { tone: 'danger', text: t('security.syncError', { time, error: r.error ?? '' }) };
+  }
+}
+
+function SyncCard() {
+  const { t, lang } = useI18n();
+  const session = useSession();
+  const last = useQuery({ queryKey: ['sync', 'last'], queryFn: () => session.lastSyncReport() });
+  const now = useMutation({ mutationFn: () => session.syncNow() });
+
+  if (!session.syncEnabled) {
+    return (
+      <Card>
+        <dl>
+          <Row label={t('security.sync')} value={t('security.syncLocal')} />
+        </dl>
+      </Card>
+    );
+  }
+  const r = last.data;
+  const line = r ? syncLine(r, t, lang) : null;
+  return (
+    <Card className="flex flex-col gap-3">
+      <h2 className="text-lg font-semibold">{t('security.sync')}</h2>
+      <Button onClick={() => now.mutate()} busy={now.isPending}>{t('security.syncNow')}</Button>
+      {line ? <Banner tone={line.tone}>{line.text}</Banner> : <Banner tone="info">{t('security.syncNever')}</Banner>}
+      {r && r.failed > 0 ? <Banner tone="danger">{t('security.syncFailed', { n: r.failed })}</Banner> : null}
+    </Card>
   );
 }
 
@@ -158,6 +213,8 @@ export function SecurityScreen() {
           </div>
         ) : null}
       </Card>
+
+      <SyncCard />
 
       <Card className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">{t('security.ledger')}</h2>

@@ -1,7 +1,7 @@
 # Architecture
 
 Status key: **[built]** exists and is tested · **[contract]** the server side and rules exist and the
-flow is proven in tests, but the production client loop is not written · **[planned]** designed, not built.
+flow is proven in tests, but the production client is not written · **[planned]** designed, not built.
 
 ## 1. System overview
 
@@ -29,33 +29,40 @@ flow is proven in tests, but the production client loop is not written · **[pla
 └──────────────────────────────────────────┘
 ```
 
-## 2a. Offline-first: SQLCipher → outbox → Postgres RLS delta sync
+## 2a. Offline-first: SQLCipher → outbox → Postgres RLS delta sync  [built]
 
 ```
- COLLECT (offline OK)                         PUSH  [contract]                         PULL  [contract]
- ───────────────────                          ─────────────────                        ─────────────────
- recordPayment()                              for row in outbox WHERE PENDING          SELECT … WHERE server_seq > watermark
-   BEGIN IMMEDIATE (queue-serialised)         ORDER BY seq:                            ORDER BY server_seq (RLS-filtered)
-   head = last entry of loan                    INSERT ledger_entries (as user, RLS)   apply rows locally (server_seq set
-   entry.prev_hash = head.entry_hash              ├─ ok ───────► mark DONE,             ⇒ frozen), advance sync_state
-   entry.hash = SHA256(v1 canonical)              │              store server_seq        .watermark
-   INSERT ledger_entries                          ├─ VSM01 ─┐
-   INSERT sync_outbox (client_mutation_id)        │         ▼
-   INSERT local_audit                             │   mutation id already on server?
-   COMMIT                                         │     yes → lost ack → mark DONE
-                                                  │     no  → rebaseUnsynced(detail.expected_index,
-                                                  │           detail.expected_prev_hash) → retry
-                                                  ├─ 23505 on client_mutation_id → already applied → DONE
-                                                  └─ 42501 / VSM02 / VSM05 → FAILED, surface to user
+ COLLECT (offline OK)                   PUSH  rpc sync_push  [built]              PULL  rpc sync_pull  [built]
+ ───────────────────                    ────────────────────────────              ────────────────────────────
+ recordPayment()                        PENDING rows, outbox order, ≤100/call    page: rows with server_seq > watermark
+   BEGIN IMMEDIATE (queue-serialised)   (loans with a FAILED row are skipped)     (RLS-filtered) + deps (parents beyond
+   head = last entry of loan            per entry, server side:                   the page) ─────────────────────────┐
+   entry.prev_hash = head.entry_hash      mutation id known? ─ same id → DUPLICATE                                   ▼
+   entry.hash = SHA256(v1 canonical)                         └ other id → REJECTED   device, ONE transaction per page:
+   INSERT ledger_entries                  INSERT (trigger: authz → lock loan        org_id = mine?  else INTEGRITY
+   INSERT sync_outbox (mutation id)         → chain → hash)                         upsert branches → borrowers → loans
+   INSERT local_audit                       ├ ok    → APPLIED + position            per loan: applyServerEntries
+   COMMIT                                   ├ VSM01 → CONFLICT, loan SKIPPED          park unsynced tail (+1e9)
+                                            └ other → REJECTED (42501 = "forbidden")  adopt own (hash must match)
+                                        device, one tx per batch:                     insert foreign (hash + link)
+                                          APPLIED/DUPLICATE → adopt position, DONE    rebase tail after synced head
+                                          REJECTED → outbox FAILED                    verifyChain(loan) or roll back
+                                          CONFLICT → wait for the pull ─────────────► watermark = max_seq
+                                        repeat push → pull while conflicts remain (≤ 4 rounds)
+
+ SyncScheduler: unlock · every 60 s · `online` event (forced) · "Sync now" (forced) · stop() before DB close
+ Failure: TransportError → OFFLINE, ProtocolError/SyncIntegrityError → INTEGRITY, else ERROR;
+          next attempt = now + 5 s × 2ⁿ (≤ 15 min, ±20 %); unforced runs before it are DEFERRED.
 ```
 
-Properties, each proven in `tests/unit/syncOutbox.test.ts`:
+Properties, each proven in `tests/unit/syncOutbox.test.ts` and `tests/integration/syncManager.test.ts`:
 
 - **Atomic enqueue.** An entry and its outbox row commit together or not at all.
 - **Persistence.** The outbox survives an app restart, in the original order.
-- **Byte-identical hashing.** The server recomputes each device-made hash and accepts it.
-- **Idempotency.** A lost acknowledgement comes back as VSM01, because the chain trigger runs before the unique index. The loop therefore checks `client_mutation_id` *before* rebasing. The `(org_id, client_mutation_id)` unique key is the backstop.
-- **Convergence.** When two phones fork a chain offline, the second phone rebases. Its entries keep their id, amount, receipt and mutation id; only the index and hashes move.
+- **Byte-identical hashing.** The server recomputes each device-made hash and accepts it; the device recomputes each pulled hash.
+- **True idempotency.** `sync_push` checks `(org_id, client_mutation_id)` before inserting, so a lost acknowledgement comes back `DUPLICATE` with the stored position, not a misleading VSM01. The unique key remains the backstop.
+- **Convergence.** When two phones fork a chain offline, the second phone's push conflicts, its pull inserts the first phone's entries and rebases its own tail; the next push applies. Content and mutation ids never change; only index and hashes move.
+- **No partial pages.** A tampered entry, a broken link or a foreign-org row rolls back the whole page and leaves the watermark alone.
 - **Watermark pull** returns only rows committed after the watermark (`server_seq` is commit-ordered per org).
 
 ## 2b. 3-tap collection flow and passbook state machine

@@ -5,6 +5,47 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-05 · Claude Code · Production sync engine (push, pull, retry), wired into the app
+
+**Asked:** "proceed": build the real sync engine on my defaults while Gemini's answers are pending.
+Defaults taken: **Q1 → server-side idempotency** (the RPC checks `client_mutation_id` first); **Q3 → keep the
+charges-first waterfall** (no engine change).
+
+**Added**
+- `supabase/migrations/004_sync_rpc.sql`:
+  - `sync_push(jsonb)`: ≤200 entries; per-entry APPLIED / DUPLICATE / CONFLICT / SKIPPED / REJECTED; idempotency lookup before insert; server-owned columns stripped; 42501 reported as "forbidden" only.
+  - `sync_pull(org, after, limit)`: watermark pages across branches, borrowers, loans and ledger, plus a `deps` closure for parents beyond the page.
+  - Both SECURITY INVOKER (RLS and the ledger trigger apply unchanged); execute granted to `authenticated` only.
+- Device `ledgerRepository`: `applyServerEntries` (park unsynced tail, adopt own entries at server positions,
+  insert foreign entries with hash + link checks, rebase the tail, verify the whole loan chain, all in one tx),
+  two-pass `rebaseTx`, `getByIds`, `SyncIntegrityError`.
+- `apps/mobile/src/sync/`: `protocol.ts` (strict wire validation), `transport.ts` (`SupabaseTransport`),
+  `syncManager.ts` (rounds, backoff 5 s × 2ⁿ ≤ 15 min ±20 %, watermark, reports), `syncScheduler.ts`
+  (unlock, 60 s, `online`, Sync now; bounded `stop()`).
+- `Session`: starts sync after unlock for cloud identities, stops it before every DB close (lock, wipe); double-lock guard.
+- Security screen: sync card (status line, refused count, Sync now). 10 new keys in `en.json` and `ta.json`.
+- `App`: sync reports invalidate status queries always, data queries only when rows moved.
+- Tests: `tests/integration/syncManager.test.ts` (13, real migrations on both ends via `tests/support/pgTransport.ts`
+  with offline / lost-ack / tamper faults) and `apps/mobile/test/syncScheduler.test.ts` (6).
+
+**Found while building**
+- **Branch transfer breaks sync (new debt #2, HIGH).** `ledger_select` keys on the entry's own immutable `branch_id`,
+  so the new branch sees a loan without its history and the device's link check stops every sync with INTEGRITY.
+- **Watermark must reset on access change (debt #3).**
+- **Pulled entries are unsigned (debt #20).** Re-hashing catches corruption and edits to held entries, not a forged
+  self-consistent chain. Recorded as threat T13 with its limit stated.
+- The full-chain check first lived in the manager; moved into `applyServerEntries` so push adoptions are verified too.
+- `driver.close()` queues behind an open transaction, so a lock mid-sync never leaves a half-applied page.
+
+**Verified:** `npm run typecheck` clean. `npm test` **203/203** (184 + 13 + 6). `npm run test:acceptance` 110/110.
+`vite build` OK (466 KB, 145 KB gzipped). Mutation test: replacing the idempotency lookup with `where false` makes the
+lost-ack test fail; restored, byte-identical.
+
+**Resolved debt:** old #2 (no production SyncManager), old #3 (index gap after rebase without pull).
+**Open:** debt #2, #3, #5 (borrower/loan push), #16 (FAILED-row UI), #17, #18, #19, #20; Gemini items 13–17.
+
+---
+
 ## 2026-12-05 · Claude Code · Handoff ecosystem, loan engine, AI engine, acceptance suites
 
 **Asked:** set up the Claude ⇄ Gemini handoff (`CLAUDE.md`, `HANDOFF.md`, `ARCHITECTURE.md`, `SECURITY.md`,

@@ -12,7 +12,7 @@ npm run typecheck && npm test
 npm run test:acceptance
 ```
 
-## 1. Inventory (184 tests, all passing at the time of writing)
+## 1. Inventory (203 tests, all passing at the time of writing)
 
 | Project | File | Tests | Covers |
 |---|---|---|---|
@@ -22,10 +22,12 @@ npm run test:acceptance
 | mobile | `apps/mobile/test/ledgerRepository.test.ts` | 14 | migrations, chain, 25-way concurrency, RBAC, reversals, rebase |
 | mobile | `apps/mobile/test/vault.test.ts` | 14 | key slots, lockout, wipe, biometric invalidation |
 | mobile | `apps/mobile/test/i18n.test.ts` | 3 | en/ta key parity, placeholder parity |
+| mobile | `apps/mobile/test/syncScheduler.test.ts` | 6 | when sync runs (unlock, tick, online, Sync now); stop() waits, bounded by grace |
 | supabase | `supabase/tests/db.test.ts` | 22 | RLS, RBAC, hash re-derivation, VSM01–05, audit, cross-tenant probe |
 | acceptance | `tests/unit/loanEngine.test.ts` | 21 | schedules, drift, DPD/grace, allocation, passbook vs repository |
 | acceptance | `tests/unit/ledgerHashChain.test.ts` | 9 | append-only, compensating reversal, tamper detection |
 | acceptance | `tests/unit/syncOutbox.test.ts` | 7 | outbox persistence and atomicity, idempotency, conflict rebase, watermark |
+| acceptance | `tests/integration/syncManager.test.ts` | 13 | production SyncManager against the real RPCs: push, pull, lost ack, backoff, refusal, convergence, tamper |
 | acceptance | `tests/unit/aiEngine.test.ts` | 49 | risk ranking, nudges and PII, copilot guard (40 injection cases), scoped execution |
 | acceptance | `tests/security/rlsAndAuth.test.ts` | 11 | lockout escalation, tenant isolation (server and device), VSM02, append-only |
 
@@ -69,6 +71,18 @@ npm run test:acceptance
 - Lost acknowledgement: the replay gets VSM01, the loop reconciles it as already applied, and no duplicate appears. A naive rebase-and-resend gets 23505.
 - Two phones fork offline: the second rebases once, both converge, and the entry content is unchanged.
 - Watermark pull returns only newer rows.
+
+### Sync engine (`tests/integration/syncManager.test.ts`; device node:sqlite ↔ server PGlite through `PgTransport`)
+- Push marks the outbox DONE and stores the server's index, hashes and `server_seq`; batches of N; concurrent `sync()` calls share one run.
+- A fresh phone bootstraps a whole org in pages of 2 after a loan was edited after its entries (the `deps` closure keeps every FK satisfied).
+- An agent pulls only rows RLS shows them; a pull for a foreign org is 42501.
+- **Lost ack:** the retry comes back `DUPLICATE`, nothing is re-chained or doubled. Mutation-tested: disabling the server lookup fails this test.
+- Lost ack, then another phone writes first: the pull adopts our entries at the server positions and re-chains.
+- Offline: backoff 5 s → 10 s → 20 s → 40 s … capped at 15 min; unforced runs are DEFERRED; success resets.
+- A revoked device's entry becomes FAILED `42501: forbidden` and blocks only its own loan.
+- Two phones collect offline on one loan: both end with the identical, verified chain.
+- A pulled entry with one altered amount → INTEGRITY, nothing from that page commits, watermark unchanged.
+- Rows of another org, and a malformed `max_seq`, → INTEGRITY.
 
 ### AI engine (`tests/unit/aiEngine.test.ts`)
 - The risk order of six archetypes is fixed and stable under shuffling. Reasons sum to the score, the score stays within 0–100, and caps are respected. Closed loans rank last; ties break by loan id.
@@ -114,6 +128,7 @@ npm run test:acceptance
 | A12 | Cold start time on a low-end device (2 GB RAM) | Under 2.5 s to the lock screen |
 
 ## 4. Gaps (tracked in HANDOFF.md)
-- There is no production SyncManager yet; the push loop exists only as a reference in the test.
+- Sync after a branch transfer is not tested because it fails today (HANDOFF debt #2). Add the test with the RLS fix.
+- No test for watermark reset on membership change (debt #3); the feature does not exist yet.
 - No UI tests for the Step 5 screens (they don't exist yet). Plan: Playwright against `vite preview` with the production CSP, reusing the Step 2 e2e harness.
 - There is no Excel import/export yet, so no tests for it.

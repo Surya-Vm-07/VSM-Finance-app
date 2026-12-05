@@ -32,7 +32,8 @@ Status key:
 | T9 | **XSS / script injection in the WebView** | A malicious borrower name or a spreadsheet cell | React escaping; no `dangerouslySetInnerHTML`. CSP has `script-src 'self' 'wasm-unsafe-eval'` with no inline script and no eval. Input is cleaned (control and bidi characters stripped, NFC). `neutraliseFormula` on Excel export. | ✅ (CSP checked in the e2e run, no violations) |
 | T10 | **Prompt / SQL injection through the copilot** | A model emits `DROP`, `UNION … sqlite_master`, another org's id, PII columns | Lexer allowlist rejects comments, multiple statements, params, prefixed strings, recursion, unknown functions and tables, schemas, `org_id`, and PII columns. Then each table is wrapped in a CTE scoped to the org, and output is capped at 500 rows. | ✅ 38 cases |
 | T11 | **PII leaking into messages or LLM prompts** | A name field contains a phone number, Aadhaar, link or markup | `safeName` / `redactPii` strip phones, 12-digit IDs, PAN, e-mail, URLs and WhatsApp markup before templating or model calls. | ✅ |
-| T12 | **Replay / duplicate sync** | Re-sent mutations double-count money | Unique `(org_id, client_mutation_id)`; chain index unique per loan; the push loop reconciles lost acknowledgements. | ✅ |
+| T12 | **Replay / duplicate sync** | Re-sent mutations double-count money | `sync_push` looks up `(org_id, client_mutation_id)` before inserting and answers `DUPLICATE`; a reused key on another id is refused. Unique index and per-loan chain index are the backstops. | ✅ (`tests/integration/syncManager.test.ts`, mutation-tested) |
+| T13 | **Malicious or compromised server / MITM on pull** | Inject or alter ledger rows the phone then trusts | The device re-hashes every pulled entry, checks its link to the previous entry, and re-verifies the loan's whole chain before the page commits; rows for another org or a backwards watermark are refused. Any failure rolls back the page (INTEGRITY) and keeps the local ledger. **Limit:** hashes are unkeyed SHA-256, so a server or MITM that forges a *self-consistent* chain for entries this phone never held is not detected; entries the phone already holds cannot be altered (hash mismatch on a synced row → INTEGRITY). Detecting forgery needs per-device entry signatures (Keystore key). Loan/borrower field values are not integrity-protected. | ✅ corruption and altered held entries, ❌ forged foreign chain |
 
 ## 3. Verification checklist
 
@@ -50,6 +51,8 @@ Status key:
 | CSP | e2e run with the production build: zero CSP console violations. | ✅ (Step 2 run) |
 | Hash chain verify | `tests/unit/ledgerHashChain.test.ts` (1-paisa edit → break at that index; re-hash → break at the next link; delete → gap); Security screen → Verify | ✅ |
 | Server re-derives hashes | `supabase/tests/db.test.ts`, plus VSM02 in `rlsAndAuth.test.ts`. The device-built entries in `syncOutbox.test.ts` are accepted. | ✅ |
+| Device re-derives pulled hashes | `syncManager.test.ts` → "rejects a tampered pulled entry and commits nothing from that page" | ✅ |
+| Sync RPCs grant nothing new | `sync_push` / `sync_pull` are SECURITY INVOKER, executable by `authenticated` only; `syncManager.test.ts` → RLS-limited pull, foreign-org pull 42501, revoked device FAILED | ✅ |
 | Append-only, all roles | Device VSM03; server VSM03 even as the database admin | ✅ |
 | Tenant isolation | `rlsAndAuth.test.ts`, `db.test.ts` (including the cross-tenant probe with no hash in the error detail) | ✅ |
 | R8 / minify, debuggable=false, WebView debugging off | `webContentsDebuggingEnabled: false` is set. Gradle settings: Step 6. | 🟡 / ❌ |

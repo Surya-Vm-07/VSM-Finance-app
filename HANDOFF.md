@@ -8,10 +8,10 @@
 |---|---|
 | Last updated | 2026-12-05 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
-| Last reviewed base | `f52a497` (Steps 1–2) |
-| Tests | **184 / 184 passing** (12 files, ~6 s) |
+| Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
+| Tests | **203 / 203 passing** (14 files, ~7 s); acceptance project 110 / 110 |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
-| Build | `vite build` OK; main bundle ≈ 442 KB (139 KB gzipped), measured at f52a497 |
+| Build | `vite build` OK; main bundle ≈ 466 KB (145 KB gzipped) |
 
 ## 1. Current build phase and completion status
 
@@ -30,8 +30,13 @@ No new UI or native work since f52a497.
   - [ ] Loan/borrower repositories and creation flow
 - [~] **Outbox Delta Sync**
   - [x] Device outbox, rebase, server conflict/hash/sequence rules
-  - [x] Push/pull contract proven in `tests/unit/syncOutbox.test.ts`
-  - [ ] Production `SyncManager` (push loop, retry with backoff, pull/apply, watermark), plus a push RPC that writes `app.sync_mutations`
+  - [x] Server RPCs `sync_push` (idempotent by `client_mutation_id`, per-entry status) and `sync_pull` (watermark pages + parent closure), migration 004
+  - [x] Production `SyncManager`: push batches, adopt server positions, pull/apply with full chain re-verification, watermark, exponential backoff, coalesced runs
+  - [x] `SyncScheduler` wired into `Session`: on unlock, every 60 s, forced on `online` and "Sync now"; stopped before the database closes
+  - [x] Security screen sync card (status, refused count, Sync now), en + ta
+  - [ ] Ledger visibility after branch transfer (debt #2): blocks sync for transferred loans
+  - [ ] Borrower/loan UPSERT push (`app.sync_mutations`); no producer exists yet (debt #5)
+  - [ ] UI to resolve FAILED outbox rows (debt #16)
 - [~] **AI Risk/Nudge/Copilot**
   - [x] `riskScorer`, `nudgeGenerator` (en/ta/tanglish), copilot SQL guard and tenant scoping
   - [ ] LLM call path for the copilot (server endpoint), `excelMapper`
@@ -43,7 +48,7 @@ No new UI or native work since f52a497.
   - manifest `allowBackup=false` plus `dataExtractionRules`
   - `network_security_config`, R8
   - `net.zetetic:sqlcipher-android:4.20.0`
-- [x] **Tests**: 184 across 4 Vitest projects. Android E2E plan written (TEST_PLAN.md §3), not executed
+- [x] **Tests**: 203 across 4 Vitest projects. Android E2E plan written (TEST_PLAN.md §3), not executed
 
 ## 2. Repository tree and key file map
 
@@ -51,7 +56,7 @@ No new UI or native work since f52a497.
 CLAUDE.md                     Agent operating rules, invariants, mandatory workflow
 HANDOFF.md                    This file: live state + Gemini review packet
 ARCHITECTURE.md               Diagrams: sync, collection/passbook state, AI pipeline, bridge
-SECURITY.md                   Threat model T1–T12 + verification checklist with status
+SECURITY.md                   Threat model T1–T13 + verification checklist with status
 TEST_PLAN.md                  Test inventory, cases, Android E2E plan
 CHANGELOG_AI.md               Per-session log of what each AI changed and why
 README.md                     Overview, run commands, security summary
@@ -94,7 +99,12 @@ apps/mobile/
   src/db/migrator.ts         Forward-only checksummed migrations
   src/db/migrations/001_local_schema.ts  Device schema + append-only triggers
   src/db/database.ts         openDatabase(key) → driver + ledger repo; destroyDatabaseFiles()
-  src/db/repositories/ledgerRepository.ts  recordPayment/reverse/adjust, outstanding, verify, rebaseUnsynced
+  src/db/repositories/ledgerRepository.ts  recordPayment/reverse/adjust, outstanding, verify, rebaseUnsynced,
+                             applyServerEntries (adopt + insert + rebase + full-chain verify, one tx)
+  src/sync/protocol.ts       Wire types; entryToWire/wireToEntry; parsePushResults/parsePullPage (strict validation)
+  src/sync/transport.ts      SyncTransport interface; SupabaseTransport (rpc sync_push / sync_pull); TransportError
+  src/sync/syncManager.ts    Push → pull rounds, backoff, watermark, reports (kv sync.*)
+  src/sync/syncScheduler.ts  When to sync: unlock, 60 s interval, online event, Sync now; bounded stop()
   src/security/crypto.ts     WebCrypto: random, PBKDF2 KEK, AES-GCM seal/open, wipe
   src/security/lockoutPolicy.ts  5/10/15 policy, clock-rollback-safe remaining time, weak PIN rules
   src/security/vault.ts      DEK provisioning, PIN + biometric slots, lockout, change PIN, wipe
@@ -105,18 +115,21 @@ apps/mobile/
   src/screens/               SignIn, CreateOrg, SetupPin, Lock, Security & integrity
   src/i18n/                  en.json, ta.json, i18n.tsx (typed keys, provider)
   src/styles/app.css         Tailwind v4 theme tokens (light/dark), fonts, touch sizes
-  test/                      ledgerRepository, vault, i18n tests; nodeSqliteBackend.ts test engine
+  test/                      ledgerRepository, vault, i18n, syncScheduler tests; nodeSqliteBackend.ts test engine
 
 supabase/
   migrations/001_initial_schema.sql  Tables, enums, checks, uniques, FKs
   migrations/002_rls_policies.sql    Grants, helper fns, RLS policies, create_organization RPC
   migrations/003_audit_triggers.sql  server_seq, touch, append-only, ledger hash/chain trigger, verify, audit
+  migrations/004_sync_rpc.sql        sync_push (idempotent, per-entry status), sync_pull (pages + deps), JSON builders
   tests/supabase-shim.sql            auth schema + roles so migrations run in PGlite
   tests/db.test.ts                   RLS/RBAC/integrity attack suite
 
 tests/                               Cross-package acceptance suites (vitest project "acceptance")
   support/localDevice.ts   Real device migrations + LedgerRepository on node:sqlite (memory or file)
   support/pgServer.ts      Real Supabase migrations in PGlite; as(user), tenants, agents, loans, entry insert
+  support/pgTransport.ts   SyncTransport over the real RPCs in PGlite; faults: offline, lose-push-ack; tamperPull
+  integration/syncManager.test.ts  13 end-to-end sync cases (device node:sqlite ↔ server PGlite)
   unit/loanEngine.test.ts  unit/ledgerHashChain.test.ts  unit/syncOutbox.test.ts  unit/aiEngine.test.ts
   security/rlsAndAuth.test.ts
 ```
@@ -140,19 +153,20 @@ tests/                               Cross-package acceptance suites (vitest pro
 ### 3.2 Server (Postgres; `supabase/migrations`)
 
 - **public:** `orgs`, `branches`, `memberships` (role, branch_id is null exactly when role = OWNER), `devices` (revoked_at), `borrowers`, `loans`, `ledger_entries`, `audit_log`.
-- **app:** `org_sync_counters`, `sync_mutations` (not yet written by any code path).
+- **app:** `org_sync_counters`, `sync_mutations` (not yet written by any code path; reserved for borrower/loan UPSERT).
 - **Ledger insert trigger** `a10_verify_chain`:
   - Authorisation runs first. Any failure is 42501 with no detail.
   - Then it locks the loan row and runs, in order: branch match, chain (VSM01), hash (VSM02), PAYMENT only on an ACTIVE loan, and REVERSAL mirrors its parent (VSM04/VSM05).
   - Finally it sets `received_at` and `server_seq`.
 - **RPC:** `public.create_organization(p_name, p_branch_name, p_branch_code, p_display_name) → uuid`, max 5 owned orgs.
 - **Function:** `app.verify_loan_chain(loan uuid) → (ok, …)`.
+- **RPC:** `public.sync_push(p_entries jsonb) → jsonb` and `public.sync_pull(p_org, p_after, p_limit) → jsonb` (004, SECURITY INVOKER, so RLS and the ledger trigger apply unchanged). Contract in §3.3.
 
-### 3.3 Sync payload contract (push = one row per outbox item)
+### 3.3 Sync contract (migration 004)
 
 ```jsonc
-// POST target today: INSERT into public.ledger_entries as the signed-in user (RLS applies).
-// Planned: RPC public.sync_push(mutations jsonb[]) that also records app.sync_mutations.
+// PUSH  rpc sync_push(p_entries: WireEntry[≤200]) → PushResult[] (same length and order)
+// WireEntry = ledger row minus server_seq / received_at (both server-owned, stripped if sent):
 {
   "id": "uuidv7", "org_id": "uuid", "branch_id": "uuid", "loan_id": "uuid",
   "chain_index": 4, "kind": "PAYMENT|REVERSAL|ADJUSTMENT", "direction": "CREDIT|DEBIT",
@@ -160,12 +174,29 @@ tests/                               Cross-package acceptance suites (vitest pro
   "mode": "CASH|UPI|BANK|null", "receipt_no": "A1B2-20261205-003|null",
   "value_date": "2026-12-05", "occurred_at": "2026-12-05T04:30:00.000Z",
   "parent_txn_id": "uuid|null", "reason": "text|null",
+  "gps_lat": null, "gps_lng": null, "gps_accuracy_m": null,
   "collector_id": "auth.uid()", "device_id": "registered, not revoked",
   "client_mutation_id": "uuidv7 (idempotency key)", "prev_hash": "64 hex", "entry_hash": "64 hex"
 }
-// Errors: VSM01 {expected_index, expected_prev_hash} → check mutation id, else rebase + retry
-//         23505 on client_mutation_id → already applied · VSM02/VSM04/VSM05/42501 → FAILED
-// Pull:   SELECT * FROM <table> WHERE server_seq > :watermark ORDER BY server_seq LIMIT n
+// PushResult.status, checked in this order per entry:
+//   SKIPPED    an earlier entry of the same loan in this batch failed (not attempted)
+//   DUPLICATE  (org_id, client_mutation_id) already stored with the same id → stored position
+//              {chain_index, prev_hash, entry_hash, server_seq}. Lost-ack replays land here, NOT VSM01.
+//   REJECTED   same client_mutation_id on a different id → VSM04
+//   APPLIED    inserted → {chain_index, prev_hash, entry_hash, server_seq}
+//   CONFLICT   VSM01 → expected {expected_index, expected_prev_hash}
+//   REJECTED   any other SQLSTATE → {code, message}; 42501 always carries message "forbidden" only
+//
+// PULL  rpc sync_pull(p_org, p_after, p_limit=500 clamped 1..1000) → 42501 if not a member
+{
+  "rows":  [{ "entity": "branch|borrower|loan|ledger_entry", "seq": 812, "data": { /* snake_case row */ } }],
+  "deps":  [{ "entity": "branch|borrower|loan", "data": { } }],  // parents beyond this page; no watermark effect
+  "max_seq": 812,          // new watermark; == p_after when the page is empty
+  "has_more": true         // page was full
+}
+// Device apply order: deps + rows as branches → borrowers → loans → ledger (per loan:
+// adopt own unsynced, insert foreign, rebase tail, verifyChain). Page + watermark commit in one tx.
+// Device rejects: foreign org_id, max_seq < p_after, bad hash, broken link → INTEGRITY, nothing committed.
 ```
 
 ### 3.4 Plugin / IPC interfaces
@@ -186,13 +217,10 @@ tests/                               Cross-package acceptance suites (vitest pro
 Nothing in shipped code is stubbed or mocked. The items below are **missing** or **need review**.
 
 1. **The native Android path has never run.** SQLCipher, Keystore/StrongBox and biometric invalidation are code only. There is no `android/` folder. FLAG_SECURE, allowBackup=false, network_security_config and R8 are not built.
-2. **No production SyncManager.**
-   - The only push loop is the reference in `tests/unit/syncOutbox.test.ts`.
-   - `app.sync_mutations` is never written.
-   - Mandatory rule for the implementer: **a lost acknowledgement surfaces as VSM01, not 23505**, because the chain trigger runs before the unique index. Look up `client_mutation_id` *before* rebasing, or the client will rebase an entry the server already holds (the 23505 backstop then blocks the duplicate).
-3. **Rebase without pull leaves a local index gap.** After a rebase, the device chain starts at the server's `expected_index` while the earlier server entries are not yet pulled. Until pull/apply exists, the Security screen's "Verify" would report `INDEX_GAP` for that loan. Pull must land together with push.
+2. **Branch transfer breaks sync for the moved loan (HIGH).** `ledger_select` is keyed on the ledger row's own `branch_id`, which is immutable. After a loan moves branch, the new branch's agents see the loan and its new entries but not its history, so the pulled chain starts mid-way, the link check fails and every sync ends `INTEGRITY`. Fix: key ledger visibility on the loan's current branch (`exists (select 1 from loans l where l.id = loan_id and app.can_see_branch(l.org_id, l.branch_id))`), plus an RLS test. *(Resolved: the old #2 "no production SyncManager".)*
+3. **Watermark does not reset when access changes.** A user added to a branch (or promoted) keeps their watermark, so rows older than it in the newly visible branch never arrive. Fix: store the membership fingerprint (role + branch) next to the watermark in `sync_state` and restart from 0 when it changes; pulls are idempotent. *(Resolved: the old #3 "rebase without pull leaves an index gap"; `applyServerEntries` fills it.)*
 4. **Repayment method is not persisted.** `loanEngine` supports FLAT and INTEREST_ONLY, but the `loans` table has no `repayment_method` column on either side. Migration 004 is needed (device migration 002 plus server 004), defaulting to FLAT.
-5. **No loan/borrower repositories, creation flow or UI.** Tests seed loans with direct SQL.
+5. **No loan/borrower repositories, creation flow or UI.** Tests seed loans with direct SQL. Consequence for sync: borrower/loan rows are pulled but never pushed; the outbox's `UPSERT` op and `app.sync_mutations` have no producer.
 6. **Receipt numbers can collide across devices.** The format is `<last 4 hex of device id>-<yyyymmdd>-<NNN>`. Two devices whose ids share the last 4 hex digits (1 in 65,536 per pair) produce identical receipt numbers on the same day. The server has no unique constraint on `receipt_no`. Options: a 6–8 hex tag, or a server-issued short device code.
 7. **Copilot ordering.** The user query runs inside a `copilot_q` CTE with an outer `LIMIT`. SQLite keeps the inner `ORDER BY` in practice, but SQL does not guarantee it (Postgres). The server path should re-apply ordering or sort client-side.
 8. **Copilot LLM endpoint and `excelMapper` are not built.** The guard is ready for model output.
@@ -203,6 +231,11 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
 13. **Build size.** A duplicate hashed `sqlite3-*.wasm` (865 KB) is emitted next to the fixed-name copy.
 14. **No real Supabase project yet.** The policies are verified in PGlite with an auth shim, not against GoTrue-issued JWTs.
 15. Node prints an `ExperimentalWarning` for `node:sqlite` in tests. This is harmless.
+16. **FAILED outbox rows have no resolution UI.** A REJECTED entry (revoked device, closed loan, bad reason) blocks only its loan's later pushes. The Security screen shows the count; a manager flow to reverse/re-key it is not built. Note that a FAILED row's loan still pulls, so other devices' entries keep arriving and the local unsynced tail is re-chained after them.
+17. **A lock during a slow sync waits up to 5 s** (`STOP_GRACE_MS`) for the run in flight, then closes the database. `close()` queues behind an open transaction, so a batch or page being applied commits whole; the run then fails at its next step and is retried after unlock. Decrypted rows of the in-flight page stay in JS memory until garbage-collected.
+18. **`sync_pull` 42501 (membership revoked) is classed as OFFLINE** and retried with backoff forever. It should be its own outcome that tells the user they were removed and stops retrying.
+19. **The pull-only path is tested through the private `pullPhase`** (one test). A public `pullOnly()` is not needed by the app, so it was not added.
+20. **Pulled entries are not signed.** The device detects corruption and any change to an entry it already holds, but a malicious server (or MITM past TLS) could forge a self-consistent chain for entries the phone never held. Fix: per-device Ed25519/ECDSA signature on each entry from a Keystore key, registered with the device; server and peers verify. Needs a `vsm-ledger-v2` format (invariant 3).
 
 ## 5. Gemini review request block
 
@@ -215,42 +248,35 @@ offline-first Android micro-finance collection app (React 19 + Capacitor 8 + SQL
 Supabase Postgres with RLS on the server). Review the change below. Answer each numbered item with
 **Verdict (OK / Change / Block)**, the reason, and the concrete fix. Do not restate the context.
 
-**Change under review:** `f52a497..HEAD` on `claude/vsm-finance-android-saas-k7otdl`
+**Change under review:** `222d220..HEAD` on `claude/vsm-finance-android-saas-k7otdl` (production sync engine)
 
 ```text
- .gitignore                               |   3 +
- ARCHITECTURE.md                          | 159 ++++++++++++++++++++++++
- CHANGELOG_AI.md                          |  74 +++++++++++
- CLAUDE.md                                | 118 ++++++++++++++++++
- HANDOFF.md                               | 269 ++++++++++++++++++++++++++++++++++++++++
- SECURITY.md                              |  59 +++++++++
- TEST_PLAN.md                             | 119 ++++++++++++++++++
- package-lock.json                        |  11 ++
- package.json                             |   4 +-
- packages/ai-engine/package.json          |  17 +++
- packages/ai-engine/src/copilotGuard.ts   | 272 +++++++++++++++++++++++++++++++++++++++++
- packages/ai-engine/src/index.ts          |   3 +
- packages/ai-engine/src/nudgeGenerator.ts | 120 ++++++++++++++++++
- packages/ai-engine/src/riskScorer.ts     | 145 ++++++++++++++++++++++
- packages/ai-engine/tsconfig.json         |   7 ++
- packages/shared/src/index.ts             |   1 +
- packages/shared/src/loanEngine.ts        | 340 +++++++++++++++++++++++++++++++++++++++++++++++++++
- scripts/generate-handoff.sh              |  73 +++++++++++
- tests/security/rlsAndAuth.test.ts        | 179 +++++++++++++++++++++++++++
- tests/support/localDevice.ts             |  74 +++++++++++
- tests/support/pgServer.ts                | 108 ++++++++++++++++
- tests/tsconfig.json                      |   7 ++
- tests/unit/aiEngine.test.ts              | 224 +++++++++++++++++++++++++++++++++
- tests/unit/ledgerHashChain.test.ts       | 117 ++++++++++++++++++
- tests/unit/loanEngine.test.ts            | 291 +++++++++++++++++++++++++++++++++++++++++++
- tests/unit/syncOutbox.test.ts            | 231 ++++++++++++++++++++++++++++++++++
- vitest.config.ts                         |  11 ++
- 27 files changed, 3035 insertions(+), 1 deletion(-)
+ ARCHITECTURE.md                                    |  49 +--
+ CHANGELOG_AI.md                                    |  41 +++
+ HANDOFF.md                                         | 133 +++++---
+ SECURITY.md                                        |   5 +-
+ TEST_PLAN.md                                       |  19 +-
+ apps/mobile/src/app/App.tsx                        |  11 +
+ apps/mobile/src/app/session.ts                     |  68 +++-
+ .../mobile/src/db/repositories/ledgerRepository.ts | 189 +++++++++--
+ apps/mobile/src/i18n/en.json                       |  10 +
+ apps/mobile/src/i18n/ta.json                       |  10 +
+ apps/mobile/src/screens/SecurityScreen.tsx         |  57 ++++
+ apps/mobile/src/sync/protocol.ts                   | 231 +++++++++++++
+ apps/mobile/src/sync/syncManager.ts                | 370 +++++++++++++++++++++
+ apps/mobile/src/sync/syncScheduler.ts              | 110 ++++++
+ apps/mobile/src/sync/transport.ts                  |  31 ++
+ apps/mobile/test/syncScheduler.test.ts             | 126 +++++++
+ supabase/migrations/004_sync_rpc.sql               | 232 +++++++++++++
+ supabase/tests/db.test.ts                          |   2 +-
+ tests/integration/syncManager.test.ts              | 283 ++++++++++++++++
+ tests/support/pgTransport.ts                       |  40 +++
+ 20 files changed, 1911 insertions(+), 106 deletions(-)
 ```
 *(HANDOFF.md's own line count is from just before this block was filled in; `npm run handoff` prints the live stat.)*
 
 **Architecture questions**
-1. **Lost-ack handling.** The server's chain trigger fires before the `client_mutation_id` unique index, so a lost-ack replay returns VSM01. Should the push RPC check `app.sync_mutations` / `client_mutation_id` *first* and return the original result (true idempotency), instead of relying on the client to look it up? (See debt #2.)
+1. **Lost-ack handling: decided, confirm.** Built as server-side idempotency: `sync_push` looks up `(org_id, client_mutation_id)` *before* the insert and returns `DUPLICATE` with the stored position; a reused key on a different id is `REJECTED VSM04`. A mutation test (lookup disabled) makes the lost-ack test fail. Confirm, or name the case this misses.
 2. **Sync granularity.** Per-loan hash chains with device-side rebase, or a server-assigned chain index? Rebase keeps offline receipts valid but rewrites unsynced hashes. Is that acceptable for audit, given that content and `client_mutation_id` never change?
 3. **Payment waterfall.** Charges, then oldest installment, then interest before principal. Is this right for Indian daily-collection MFIs and RBI fair-practice expectations, or should penalties be paid *last*?
 4. **DPD definition.** Calendar days since the oldest unpaid due date; due today counts as 0; Sundays count as calendar days even when skipped for collection. Should DPD count collection days instead?
@@ -262,6 +288,13 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
 8. **Receipt-number collision (debt #6).** Pick a fix.
 9. **Certificate pinning for Supabase.** Pin or not, given Supabase's certificate rotation? Recommend an approach for Step 6.
 10. **Root/attestation.** Is Play Integrity worth requiring for collection agents, given the offline-first constraint?
+
+**Sync attack items (new in this change)**
+13. **`sync_push` is SECURITY INVOKER and loops with per-entry `exception` blocks.** Break it: a batch that mixes orgs, an entry whose `loan_id` is in another tenant, a `client_mutation_id` lookup that leaks existence across branches (RLS-hidden duplicate → falls through to insert → which error?), a 200-entry batch of savepoints (cost).
+14. **`sync_pull` deps closure.** Can `deps` return a parent row the caller cannot see? (It is INVOKER, so RLS should filter; check `dep_branches` for agents whose branch differs from a borrower's.) Is `has_more = (count = limit)` safe when the last page is exactly full?
+15. **Device apply trust boundary.** `applyServerEntries` re-hashes every pulled entry, checks the link and re-verifies the whole loan chain before commit. Anything the server can still forge that the device accepts (loan/borrower field values, `row_version` games, a `deps` row for another org)?
+16. **Branch transfer (debt #2).** Approve the proposed `ledger_select` rewrite through `loans.branch_id`, or propose another. Cost of the correlated subquery on the hot path?
+17. **Backoff and outcomes.** 5 s × 2ⁿ ≤ 15 min ±20 %, reset on success; a forced sync ignores backoff. Is "forced on every `online` event" a thundering-herd risk for 500 agents at 9 am? Should 42501 on pull be terminal (debt #18)?
 
 **UX review items**
 11. Risk reasons are codes (`DAYS_PAST_DUE`, …). Propose agent-facing en/ta wording for each.

@@ -16,6 +16,9 @@ import { getDeviceIdentity, type DeviceIdentity } from '../platform/device';
 import { createSecureStore, type BiometricPrompt, type SecureStore } from '../platform/secureStore';
 import { watchBackgroundLock } from '../security/autoLock';
 import { Vault, type BiometricUnlockResult, type DataKey, type PinUnlockResult, type VaultStatus } from '../security/vault';
+import { SyncManager, type SyncReport } from '../sync/syncManager';
+import { SyncScheduler } from '../sync/syncScheduler';
+import { SupabaseTransport } from '../sync/transport';
 
 export type Phase =
   | { name: 'booting' }
@@ -27,6 +30,7 @@ export type Phase =
   | { name: 'unlocked'; db: OpenDatabase; status: VaultStatus };
 
 type Listener = () => void;
+type SyncListener = (r: SyncReport) => void;
 
 /**
  * Owns the security lifecycle:
@@ -46,6 +50,9 @@ export class Session {
   private listeners = new Set<Listener>();
   private lockListeners = new Set<Listener>();
   private stopAutoLock: (() => void) | null = null;
+  private syncManager: SyncManager | null = null;
+  private syncScheduler: SyncScheduler | null = null;
+  private syncListeners = new Set<SyncListener>();
   device: DeviceIdentity | null = null;
   identity: Identity | null = null;
 
@@ -72,6 +79,47 @@ export class Session {
   private set(p: Phase): void {
     this.phase = p;
     for (const l of this.listeners) l();
+  }
+
+  // ---------------------------------------------------------------- sync
+  /** True while unlocked with a cloud identity: the sync engine is running. */
+  get syncEnabled(): boolean {
+    return this.syncScheduler?.running ?? false;
+  }
+
+  /** Every finished sync run, including deferred and failed ones. */
+  onSyncReport(l: SyncListener): () => void {
+    this.syncListeners.add(l);
+    return () => this.syncListeners.delete(l);
+  }
+
+  /** Force a sync now (ignores backoff). Null when sync is not running. */
+  syncNow(): Promise<SyncReport | null> {
+    return this.syncScheduler?.syncNow() ?? Promise.resolve(null);
+  }
+
+  lastSyncReport(): Promise<SyncReport | null> {
+    return this.syncManager?.lastReport() ?? Promise.resolve(null);
+  }
+
+  private startSync(db: OpenDatabase): void {
+    const id = this.identity;
+    if (!this.cloud || id?.mode !== 'cloud') return;
+    const manager = new SyncManager(db.driver, db.ledger, new SupabaseTransport(this.cloud), { orgId: id.orgId });
+    manager.onReport((r) => {
+      for (const l of this.syncListeners) l(r);
+    });
+    this.syncManager = manager;
+    this.syncScheduler = new SyncScheduler(manager);
+    this.syncScheduler.start();
+  }
+
+  /** Must complete before the driver closes. */
+  private async stopSync(): Promise<void> {
+    const s = this.syncScheduler;
+    this.syncScheduler = null;
+    this.syncManager = null;
+    await s?.stop();
   }
 
   get hardwareBacked(): boolean {
@@ -209,7 +257,9 @@ export class Session {
       if (firstRun) await this.bootstrapLocalData(db);
       this.stopAutoLock?.();
       this.stopAutoLock = watchBackgroundLock(() => void this.lock());
-      this.set({ name: 'unlocked', db, status: await this.vault.status() });
+      const status = await this.vault.status();
+      this.startSync(db); // before the phase change, so the first render sees sync state
+      this.set({ name: 'unlocked', db, status });
     } catch (e) {
       key.destroy();
       this.set({ name: 'fatal', message: e instanceof Error ? e.message : String(e) });
@@ -242,17 +292,29 @@ export class Session {
     });
   }
 
+  private locking = false;
+
   async lock(): Promise<void> {
-    if (this.phase.name !== 'unlocked') return;
-    const { db } = this.phase;
+    if (this.phase.name !== 'unlocked' || this.locking) return;
+    this.locking = true;
+    try {
+      await this.lockNow(this.phase.db);
+    } finally {
+      this.locking = false;
+    }
+  }
+
+  private async lockNow(db: OpenDatabase): Promise<void> {
     this.stopAutoLock?.();
     this.stopAutoLock = null;
+    await this.stopSync();
     for (const l of this.lockListeners) l();
     await db.driver.close();
     this.set({ name: 'locked', status: await this.vault.status() });
   }
 
   private async afterWipe(): Promise<void> {
+    await this.stopSync();
     if (this.phase.name === 'unlocked') {
       for (const l of this.lockListeners) l();
       await this.phase.db.driver.close().catch(() => undefined);
