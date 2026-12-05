@@ -44,6 +44,8 @@ lost-ack test fail; restored, byte-identical.
 **Resolved debt:** old #2 (no production SyncManager), old #3 (index gap after rebase without pull).
 **Open:** debt #2, #3, #5 (borrower/loan push), #16 (FAILED-row UI), #17, #18, #19, #20; Gemini items 13–17.
 
+**Follow-up (same day):** `npm audit fix` bumped `minimatch` 11.0.9 → 11.0.10 (low). The high `tar@7` advisory stays; it is pinned by `@capacitor/cli@8` (debt #21). Tests 203/203.
+
 ---
 
 ## 2026-12-05 · Claude Code · Handoff ecosystem, loan engine, AI engine, acceptance suites

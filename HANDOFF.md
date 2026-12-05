@@ -236,6 +236,7 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
 18. **`sync_pull` 42501 (membership revoked) is classed as OFFLINE** and retried with backoff forever. It should be its own outcome that tells the user they were removed and stops retrying.
 19. **The pull-only path is tested through the private `pullPhase`** (one test). A public `pullOnly()` is not needed by the app, so it was not added.
 20. **Pulled entries are not signed.** The device detects corruption and any change to an entry it already holds, but a malicious server (or MITM past TLS) could forge a self-consistent chain for entries the phone never held. Fix: per-device Ed25519/ECDSA signature on each entry from a Keystore key, registered with the device; server and peers verify. Needs a `vsm-ledger-v2` format (invariant 3).
+21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
 ## 5. Gemini review request block
 
