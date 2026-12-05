@@ -6,10 +6,12 @@ import { DB_NAME, openFastSqlBackend } from './fastSqlBackend';
 import { migrate } from './migrator';
 import { MIGRATIONS } from './migrations';
 import { LedgerRepository } from './repositories/ledgerRepository';
+import { LoanRepository } from './repositories/loanRepository';
 
 export interface OpenDatabase {
   driver: SqlDriver;
   ledger: LedgerRepository;
+  loans: LoanRepository;
   schemaVersion: number;
 }
 
@@ -27,7 +29,8 @@ export async function openDatabase(key: DataKey): Promise<OpenDatabase> {
   }
   try {
     const schemaVersion = await migrate(driver, MIGRATIONS);
-    return { driver, ledger: new LedgerRepository(driver), schemaVersion };
+    const ledger = new LedgerRepository(driver);
+    return { driver, ledger, loans: new LoanRepository(driver, ledger), schemaVersion };
   } catch (e) {
     await driver.close();
     throw e;

@@ -9,6 +9,7 @@ import type { SqlDriver } from '../../apps/mobile/src/db/driver';
 import { migrate } from '../../apps/mobile/src/db/migrator';
 import { MIGRATIONS } from '../../apps/mobile/src/db/migrations';
 import { LedgerRepository, type LedgerContext } from '../../apps/mobile/src/db/repositories/ledgerRepository';
+import { LoanRepository } from '../../apps/mobile/src/db/repositories/loanRepository';
 import { openNodeSqlite } from '../../apps/mobile/test/nodeSqliteBackend';
 
 export const TZ = 'Asia/Kolkata';
@@ -18,6 +19,7 @@ export interface LocalDevice {
   driver: SqlDriver;
   raw: DatabaseSync;
   ledger: LedgerRepository;
+  loans: LoanRepository;
   ctx(userId: Uuid, role: Role, orgId: Uuid, deviceId: Uuid): LedgerContext;
   close(): Promise<void>;
 }
@@ -25,10 +27,12 @@ export interface LocalDevice {
 export async function openLocalDevice(path = ':memory:'): Promise<LocalDevice> {
   const { driver, raw } = openNodeSqlite(path);
   await migrate(driver, MIGRATIONS);
+  const ledger = new LedgerRepository(driver);
   return {
     driver,
     raw,
-    ledger: new LedgerRepository(driver),
+    ledger,
+    loans: new LoanRepository(driver, ledger),
     ctx: (userId, role, orgId, deviceId) => ({ orgId, userId, deviceId, role, timeZone: TZ }),
     close: () => driver.close(),
   };

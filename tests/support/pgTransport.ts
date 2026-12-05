@@ -5,7 +5,10 @@
  * before sending (offline), or tamper with what the "server" returns.
  */
 import type { Uuid } from '@vsm/shared';
-import { parsePullPage, parsePushResults, type PullPage, type PushResult, type WireEntry } from '../../apps/mobile/src/sync/protocol';
+import {
+  parsePullPage, parsePushResults, parseUpsertResults,
+  type PullPage, type PushResult, type UpsertResult, type WireEntry, type WireUpsert,
+} from '../../apps/mobile/src/sync/protocol';
 import { TransportError, type SyncTransport } from '../../apps/mobile/src/sync/transport';
 import type { PgServer } from './pgServer';
 
@@ -15,6 +18,7 @@ export class PgTransport implements SyncTransport {
   fault: Fault = 'none';
   pushCalls = 0;
   pullCalls = 0;
+  upsertCalls = 0;
   /** Mutates the raw pull JSON before the device parses it. */
   tamperPull: ((raw: Record<string, unknown>) => void) | null = null;
 
@@ -27,6 +31,15 @@ export class PgTransport implements SyncTransport {
       (await db.query<{ r: unknown }>('select public.sync_push($1::jsonb) as r', [JSON.stringify(entries)])).rows[0]!.r);
     if (this.fault === 'lose-push-ack') throw new TransportError('connection reset after send');
     return parsePushResults(raw, entries);
+  }
+
+  async upsert(items: readonly WireUpsert[]): Promise<UpsertResult[]> {
+    this.upsertCalls++;
+    if (this.fault === 'offline') throw new TransportError('network unreachable');
+    const raw = await this.server.as(this.userId, async (db) =>
+      (await db.query<{ r: unknown }>('select public.sync_upsert($1::jsonb) as r', [JSON.stringify(items)])).rows[0]!.r);
+    if (this.fault === 'lose-push-ack') throw new TransportError('connection reset after send');
+    return parseUpsertResults(raw, items);
   }
 
   async pull(orgId: Uuid, after: number, limit: number): Promise<PullPage> {

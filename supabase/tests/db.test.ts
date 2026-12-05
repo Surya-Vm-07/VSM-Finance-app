@@ -73,7 +73,7 @@ beforeAll(async () => {
   db = new PGlite();
   await db.exec(readFileSync(join(here, 'supabase-shim.sql'), 'utf8'));
   const migs = readdirSync(join(here, '..', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
-  expect(migs).toEqual(['001_initial_schema.sql', '002_rls_policies.sql', '003_audit_triggers.sql', '004_sync_rpc.sql']);
+  expect(migs).toEqual(['001_initial_schema.sql', '002_rls_policies.sql', '003_audit_triggers.sql', '004_sync_rpc.sql', '005_loans_upsert_transfer.sql']);
   for (const f of migs) await db.exec(readFileSync(join(here, '..', 'migrations', f), 'utf8'));
 
   for (const u of [OWNER_A, MANAGER_A2, AGENT_A1, OWNER_B]) {

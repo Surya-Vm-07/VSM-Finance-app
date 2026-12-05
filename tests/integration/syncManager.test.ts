@@ -45,8 +45,12 @@ async function phone(user: Uuid, device: Uuid, role: 'OWNER' | 'COLLECTION_AGENT
 async function newLoan(...phones: Phone[]): Promise<Uuid> {
   const ids = { borrowerId: uuidv7(), loanId: uuidv7() };
   await server.createLoan(tenant, ids);
+  const seq = await server.as(tenant.ownerId, async (db) =>
+    Number((await db.query<{ s: string }>('select server_seq as s from public.loans where id = $1', [ids.loanId])).rows[0]!.s));
   for (const p of phones) {
     await seedLoan(p.dev, { orgId: tenant.orgId, branchId: tenant.branchId, createdBy: tenant.ownerId, deviceId: tenant.ownerDevice, ...ids });
+    // As if pulled: the phone knows the server holds this loan.
+    await p.dev.driver.run('UPDATE loans SET server_seq = ?, dirty = 0 WHERE id = ?', [seq, ids.loanId]);
   }
   return ids.loanId;
 }
@@ -165,7 +169,7 @@ describe('failures', () => {
     await agent.pay(loan, 3_000); // a new unsynced entry after the lost one
 
     // Pull alone (as after an app restart mid-sync): adopt + re-chain the new tail.
-    const r = { pulled: 0, rebased: 0 } as SyncReport;
+    const r = { pulled: 0, rebased: 0, renumbered: 0 } as SyncReport;
     await (agent.sync as unknown as { pullPhase(r: SyncReport): Promise<void> }).pullPhase(r);
     const chain = await agent.dev.ledger.listByLoan(loan);
     expect(chain.map((e) => [e.amountMinor, e.serverSeq !== null])).toEqual([[20_000, true], [7_000, true], [3_000, false]]);

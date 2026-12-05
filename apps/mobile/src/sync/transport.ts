@@ -1,10 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Uuid } from '@vsm/shared';
-import { parsePullPage, parsePushResults, type PullPage, type PushResult, type WireEntry } from './protocol';
+import {
+  parsePullPage, parsePushResults, parseUpsertResults,
+  type PullPage, type PushResult, type UpsertResult, type WireEntry, type WireUpsert,
+} from './protocol';
 
 /** The two calls the sync engine needs from a server. */
 export interface SyncTransport {
   push(entries: readonly WireEntry[]): Promise<PushResult[]>;
+  upsert(items: readonly WireUpsert[]): Promise<UpsertResult[]>;
   pull(orgId: Uuid, after: number, limit: number): Promise<PullPage>;
 }
 
@@ -21,6 +25,12 @@ export class SupabaseTransport implements SyncTransport {
     const { data, error } = await this.sb.rpc('sync_push', { p_entries: entries });
     if (error) throw new TransportError(`push failed: ${error.code ?? ''} ${error.message}`.trim());
     return parsePushResults(data, entries);
+  }
+
+  async upsert(items: readonly WireUpsert[]): Promise<UpsertResult[]> {
+    const { data, error } = await this.sb.rpc('sync_upsert', { p_items: items });
+    if (error) throw new TransportError(`upsert failed: ${error.code ?? ''} ${error.message}`.trim());
+    return parseUpsertResults(data, items);
   }
 
   async pull(orgId: Uuid, after: number, limit: number): Promise<PullPage> {

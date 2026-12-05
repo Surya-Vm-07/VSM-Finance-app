@@ -49,9 +49,9 @@ beforeEach(async () => {
 
 describe('migrations', () => {
   it('apply once and are idempotent', async () => {
-    await expect(migrate(db, MIGRATIONS)).resolves.toBe(1);
-    const rows = await db.all<{ version: number }>('SELECT version FROM schema_migrations');
-    expect(rows).toEqual([{ version: 1 }]);
+    await expect(migrate(db, MIGRATIONS)).resolves.toBe(MIGRATIONS.length);
+    const rows = await db.all<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version');
+    expect(rows).toEqual(MIGRATIONS.map((m) => ({ version: m.version })));
   });
 
   it('refuse to run when an applied migration was altered', async () => {

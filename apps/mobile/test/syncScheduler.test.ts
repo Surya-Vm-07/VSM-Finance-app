@@ -7,7 +7,7 @@ function report(): SyncReport {
   const at = toIsoTimestamp(0);
   return {
     outcome: 'OK', startedAt: at, finishedAt: at, pushed: 0, duplicates: 0, conflicts: 0, rejected: 0,
-    pulled: 0, rebased: 0, pending: 0, failed: 0, error: null, nextAttemptAt: null,
+    pulled: 0, rebased: 0, renumbered: 0, pending: 0, failed: 0, error: null, nextAttemptAt: null,
   };
 }
 

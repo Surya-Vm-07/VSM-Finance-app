@@ -56,6 +56,7 @@ export interface WireBorrower {
 
 export interface WireLoan {
   id: string; org_id: string; branch_id: string; borrower_id: string; loan_no: string; frequency: string;
+  repayment_method: string;
   principal_minor: number; interest_minor: number; installment_minor: number; installments_count: number;
   start_date: string; first_due_date: string; grace_days: number; skip_sundays: boolean; status: string;
   assigned_agent_id: string | null; closed_at: string | null; created_by: string; device_id: string;
@@ -147,6 +148,40 @@ export function wireToEntry(v: unknown): LedgerEntry {
   };
 }
 
+// ---------------------------------------------------------------- upsert (005)
+
+/** One borrower/loan write. base_version null = insert; n = update of a row the server holds at version n. */
+export interface WireUpsert {
+  client_mutation_id: string;
+  entity: 'borrower' | 'loan';
+  base_version: number | null;
+  data: Record<string, unknown>;
+}
+
+export type UpsertResult =
+  | { clientMutationId: Uuid; status: 'APPLIED' | 'DUPLICATE'; rowVersion: number; serverSeq: number }
+  | { clientMutationId: Uuid; status: 'CONFLICT' }
+  | { clientMutationId: Uuid; status: 'REJECTED'; code: string; message: string };
+
+export function parseUpsertResults(v: unknown, sent: readonly WireUpsert[]): UpsertResult[] {
+  if (!Array.isArray(v) || v.length !== sent.length) fail('upsert response');
+  return (v as unknown[]).map((raw, i): UpsertResult => {
+    const r = obj(raw, 'upsert result');
+    const clientMutationId = uuid(r['client_mutation_id'], 'upsert result id');
+    if (clientMutationId !== sent[i]!.client_mutation_id) fail('upsert result order');
+    const status = oneOf(r['status'], ['APPLIED', 'DUPLICATE', 'CONFLICT', 'REJECTED'] as const, 'upsert status');
+    switch (status) {
+      case 'APPLIED':
+      case 'DUPLICATE':
+        return { clientMutationId, status, rowVersion: int(r['row_version'], 'row_version'), serverSeq: int(r['server_seq'], 'server_seq') };
+      case 'CONFLICT':
+        return { clientMutationId, status };
+      case 'REJECTED':
+        return { clientMutationId, status, code: str(r['code'], 'code').slice(0, 10), message: str(r['message'] ?? '', 'message').slice(0, 300) };
+    }
+  });
+}
+
 export function parsePushResults(v: unknown, sent: readonly WireEntry[]): PushResult[] {
   if (!Array.isArray(v) || v.length !== sent.length) fail('push response');
   return (v as unknown[]).map((raw, i): PushResult => {
@@ -198,6 +233,7 @@ function parseItem(raw: unknown): PullItem {
         id: uuid(d['id'], 'loan id'), org_id: uuid(d['org_id'], 'org_id'), branch_id: uuid(d['branch_id'], 'branch_id'),
         borrower_id: uuid(d['borrower_id'], 'borrower_id'), loan_no: str(d['loan_no'], 'loan_no'),
         frequency: oneOf(d['frequency'], ['DAILY', 'WEEKLY', 'MONTHLY', 'BULLET'] as const, 'frequency'),
+        repayment_method: oneOf(d['repayment_method'], ['FLAT', 'INTEREST_ONLY'] as const, 'repayment_method'),
         principal_minor: int(d['principal_minor'], 'principal_minor'), interest_minor: int(d['interest_minor'], 'interest_minor'),
         installment_minor: int(d['installment_minor'], 'installment_minor'),
         installments_count: int(d['installments_count'], 'installments_count'),
