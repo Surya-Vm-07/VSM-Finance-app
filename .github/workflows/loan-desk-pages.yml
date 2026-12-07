@@ -1,0 +1,43 @@
+# Publishes the Loan Desk (apps/loan-desk) to GitHub Pages so it can be installed on
+# Android from Chrome. Manual only: Actions → "Loan Desk → GitHub Pages" → Run workflow.
+# One-time setup: Settings → Pages → Source: "GitHub Actions".
+# The site holds only the app; every loan stays in the phone's own storage.
+name: Loan Desk → GitHub Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: loan-desk-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run --project loan-desk
+      - run: npm run build -w @vsm/loan-desk
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/loan-desk/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

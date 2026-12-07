@@ -30,6 +30,14 @@ export default defineConfig({
         },
       },
       {
+        test: {
+          name: 'loan-desk',
+          root: './apps/loan-desk',
+          include: ['test/**/*.test.ts'],
+          environment: 'node',
+        },
+      },
+      {
         // Cross-package acceptance suites (device DB + PGlite server + engines).
         test: {
           name: 'acceptance',

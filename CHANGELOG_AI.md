@@ -5,6 +5,33 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-07 · Claude Code · Loan Desk: the standalone prototype, completed and installable
+
+**Asked:** "just complete this app bro. ts not working out." The developer uploaded `loan-manager-android.html`
+(their working single-file prototype) and asked for it to be finished rather than the React rebuild.
+
+**Done** (`apps/loan-desk`)
+- Split the 1 MB file into sources. ExcelJS now comes from npm (`exceljs@4.4.0`, byte-identical to the inlined copy).
+- `build.mjs` computes the CSP script hashes from the exact output, so an edit can no longer blank the page.
+- **Removed the embedded borrower list** (36 real names and phones). The repo is public; the app now starts empty
+  with Import Excel, Restore backup, or Add loan.
+- Installable PWA: manifest, icons, offline service worker (content-versioned), `navigator.storage.persist()`.
+- Backup nudge on Home (none within 7 days); Excel download, share and backups record the time; Settings shows
+  the last backup and whether storage is persistent.
+- Phone layout: loan rows now show balance and status (they were hidden below 820 px).
+- Tests: `test/build.test.ts` (4, in `npm test` as project `loan-desk`) and `test/e2e.cjs` (11 steps at 390 px).
+- `.github/workflows/loan-desk-pages.yml`: manual deploy to GitHub Pages. Not run.
+
+**Verified:** typecheck clean; `npm test` 240/240; e2e 11/11 (first run, add loan, passbook payment, one-tap
+collect, backup nudge, Excel download, wipe and re-import, encrypted backup and restore, PIN wrong and right,
+manifest, offline reload, no console or CSP errors). The real workbook exported from the original prototype
+imports identically (36 loans, 725 payments, ₹7,08,000 lent, ₹2,39,200 collected). Checked in the scratchpad
+only; nothing from it was committed. A scan of every new file for the 35 borrower names and phones found none.
+
+**Not done:** publishing (needs the developer's OK). The React app is untouched. New debt #26–#28.
+
+---
+
 ## 2026-12-05 · Claude Code · Loan creation, borrower/loan sync, branch-transfer fix, loan screens
 
 **Asked:** "it works. now we are working with the rest of the app." Built the core field flow end to end:

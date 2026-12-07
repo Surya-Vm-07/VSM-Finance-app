@@ -9,11 +9,22 @@
 | Last updated | 2026-12-05 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
-| Tests | **236 / 236 passing** (17 files, ~17 s); acceptance project 124 / 124 |
+| Tests | **240 / 240 passing** (18 files); acceptance 124 / 124; Loan Desk e2e 11 / 11 |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
 | Build | `vite build` OK; main bundle ≈ 526 KB (162 KB gzipped) |
 
 ## 1. Current build phase and completion status
+
+> **2026-12-07: shipping track changed.** The developer asked to finish the standalone prototype as the
+> app they use now ("just complete this app"). It lives in `apps/loan-desk` (see its README): one offline
+> page, installable on Android from Chrome, data on the phone, Excel compatible with the existing workbook.
+> The React/SQLCipher/Supabase app below is untouched and paused until the developer picks it up again.
+>
+> - [x] Loan Desk: prototype completed and tested; ships with no borrower data (the repo is public)
+> - [x] Imports the real workbook exactly (36 loans, 725 payments, totals identical; checked locally, data not committed)
+> - [x] Installable (manifest, icons), opens offline (service worker), persistent-storage request, backup nudge
+> - [x] Phone loan list shows balance and status (was hidden below 820 px)
+> - [ ] Published: needs the developer's go-ahead (Pages on, then run `loan-desk-pages.yml`)
 
 **Phase:** Steps 1–2 done. Step 3 (loan engine + sync) done for ledger, borrower and loan rows. The core field
 flow of Step 5 is usable in the browser preview: create a borrower and loan, list loans, collect, see the
@@ -57,6 +68,9 @@ passbook, reverse. No native (Step 6) work yet.
 - [x] **Tests**: 236 across 4 Vitest projects (124 of them in acceptance). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
 
 ## 2. Repository tree and key file map
+
+`apps/loan-desk/`: the standalone Loan Desk (shell.html, app.js, sw.js, manifest, icons, build.mjs,
+scripts/serve.mjs, test/build.test.ts, test/e2e.cjs). `.github/workflows/loan-desk-pages.yml`: manual deploy.
 
 ```
 CLAUDE.md                     Agent operating rules, invariants, mandatory workflow
@@ -271,6 +285,9 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
 23. **Tamil UI strings (125 new keys) need native-speaker review**, like the reminder text (#10).
 24. **"Collected today" counts what this device holds.** For an owner it includes everything pulled; an agent's phone only sees its branch. It is not a cash-in-hand reconciliation; that needs a day-close flow.
 25. **Main bundle passed 500 KB** (526 KB, 162 KB gzipped). Split the loan screens and the sync engine into lazy chunks before Step 6.
+26. **Loan Desk keeps money as 2-decimal rupee floats** (the prototype's format, matching the Excel cells), rounded with `r2` after each sum. Exact for whole-rupee and paise amounts at this scale; it does not follow invariant 1 of the React app.
+27. **Loan Desk data is single-device.** No sync: the Excel file or a backup is the way to move or share the book. Two phones collecting on the same loans will diverge.
+28. **Loan Desk "days missed" counts days since the last payment** (Sundays skipped if set), not a schedule. That is the prototype's model, which suits open-ended daily collection.
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
 ## 5. Gemini review request block

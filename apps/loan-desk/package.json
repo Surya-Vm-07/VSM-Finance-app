@@ -1,0 +1,15 @@
+{
+  "name": "@vsm/loan-desk",
+  "private": true,
+  "version": "1.0.0",
+  "description": "VSM Finance Loan Desk: single-page offline collection app, installable on Android from Chrome",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node build.mjs && node scripts/serve.mjs",
+    "e2e": "node build.mjs && node test/e2e.cjs"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0"
+  }
+}
