@@ -30,6 +30,12 @@ only; nothing from it was committed. A scan of every new file for the 35 borrowe
 
 **Not done:** publishing (needs the developer's OK). The React app is untouched. New debt #26–#28.
 
+**Follow-up (same day):** on the developer's Mac, `npm ci` failed every time on `zip-stream-4.1.1.tgz` (ECONNRESET,
+an ExcelJS dependency), so the build could not run. ExcelJS 4.4.0's browser build is now vendored in
+`apps/loan-desk/vendor/` (MIT licence included, pinned by SHA-256 in the build test). The npm dependency is
+dropped, which removes 194 packages from the lockfile, and the Loan Desk builds with plain Node and no install.
+Tests 241/241, e2e 11/11.
+
 ---
 
 ## 2026-12-05 · Claude Code · Loan creation, borrower/loan sync, branch-transfer fix, loan screens

@@ -17,6 +17,12 @@ published site holds the app only. Because the phone is the only copy:
 ## Commands
 
 ```bash
+node apps/loan-desk/scripts/serve.mjs
+```
+
+Serves an existing build. To build and serve in one go, use the npm script below; it needs no `npm install`.
+
+```bash
 npm run serve -w @vsm/loan-desk
 ```
 
@@ -39,7 +45,8 @@ data is shipped, every offline file is cached and the manifest is installable.
 | `src/app.js` | The whole app. It starts empty; borrowers come from Excel, a backup, or by hand. |
 | `src/sw.js` | Offline cache. The version is derived from the built content. |
 | `src/manifest.webmanifest`, `icons/` | Install metadata and icons. Regenerate the icons with `node scripts/icons.cjs`. |
-| `build.mjs` | Inlines ExcelJS 4.4.0 and the app, computes the CSP hashes, and writes `dist/`. |
+| `build.mjs` | Inlines ExcelJS and the app, computes the CSP hashes, and writes `dist/`. Needs only Node: no `npm install`. |
+| `vendor/` | ExcelJS 4.4.0 browser build (MIT, licence alongside), checked by hash in the build test. |
 
 Never edit `dist/index.html` by hand. A changed script with a stale hash shows a blank page.
 

@@ -2,25 +2,26 @@
  * Builds the Loan Desk into dist/ as plain static files:
  *   index.html (ExcelJS + app inlined), sw.js, manifest.webmanifest, icons.
  *
+ * Needs only Node: no npm packages.
+ *
  * The page's Content-Security-Policy allows only scripts whose SHA-256 is
  * listed. Those hashes are computed here from the exact bytes written, so an
  * edit to src/app.js can never leave a stale hash (which would blank the app).
  */
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (f) => join(here, 'src', f);
 const out = join(here, 'dist');
-const require = createRequire(import.meta.url);
 
 const sha = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 
 export function build() {
-  const excel = readFileSync(join(dirname(require.resolve('exceljs/package.json')), 'dist', 'exceljs.min.js'), 'utf8');
+  // ExcelJS 4.4.0 (MIT, vendor/exceljs-LICENSE) is vendored so the build needs no npm install.
+  const excel = readFileSync(join(here, 'vendor', 'exceljs-4.4.0.min.js'), 'utf8');
   const app = readFileSync(src('app.js'), 'utf8');
   for (const [name, code] of [['exceljs', excel], ['app', app]]) {
     if (code.includes('</script')) throw new Error(`${name} contains "</script" and cannot be inlined`);

@@ -25,6 +25,12 @@ describe('Loan Desk build', () => {
     expect(html).not.toMatch(/<script[^>]+src=/);
   });
 
+  it('inlines the vendored ExcelJS 4.4.0 unchanged', () => {
+    const lib = readFileSync(join(dir, '..', 'vendor', 'exceljs-4.4.0.min.js'));
+    expect(createHash('sha256').update(lib).digest('hex')).toBe('7e49da68588e250dbb8bba190d2caa8ab3787cc0284bda1d8b2f805c4df742c9');
+    expect(scripts()[0]).toBe(lib.toString('utf8'));
+  });
+
   it('ships no borrower data: no seed list and no mobile numbers in the app code', () => {
     const app = scripts()[1]!;
     expect(app).not.toContain('SEED');
