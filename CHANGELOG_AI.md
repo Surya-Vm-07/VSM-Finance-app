@@ -5,6 +5,36 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-11 · Claude Code · Loan Desk: financial integrity, Excel safety, Home and Collect (brief Phases 1–3)
+
+**Asked:** a production-grade brief in five phases (audit; financial integrity and Excel safety; Home, Needs
+Attention and Collect; …). The message was cut off in Phase 3 after "Collect … optional remark", so Phases 4–5
+were never received.
+
+**Done** (`apps/loan-desk`)
+- Phase 1: `AUDIT_REPORT.md`, 13 findings (B1–B13); §6 records the fix and the test for each.
+- Core split into pure, unit-tested ES modules (`src/core`): money (integer paise, `formatINR` en-IN),
+  dates, model (payment records with id, mode, note, void; `calc`, guards, day stats), merge (3-way),
+  integrity (reconcile), excel (parse and write, total row and formulas kept), state (v2 → v3 migration).
+  The app is split into `src/app/NN-*.js`; `build.mjs` bundles both into one strict script with no eval.
+- Never delete: Undo (10 s toast) / Void / Correct void with a reason; loan delete needs a reason and logs a snapshot.
+  The append-only audit log is in IndexedDB with a CSV export.
+- Excel: SHA-256 check before a write, a review dialog for conflicts, removed payments and deleted sheets; 20 rolling
+  pre-write backups (IndexedDB plus an optional `backups/` folder); abort on error; read-back hash; no row cap.
+- Home: hero (collected vs expected, N of M paid, progress, Today/Yesterday/pick date); 30-day SVG chart
+  (compact ₹ axis, grid, average line, tooltips, table view, empty state); Needs Attention table (search,
+  area chips, 4 sorts, severity tiers, multi-loan badge, WhatsApp/Collect/Open). Collect: area chips, Enter moves
+  on, partial/EMI/Close, Cash/UPI/Bank, remark. Drawer for loan detail; in-app dialogs replace `confirm()`.
+
+**Verified:** typecheck clean; `npm test` 266/266 (loan-desk project 30: core 18, excel 6, build 6); e2e 23/23
+(phone 16 + desktop 7 with a simulated linked file: write with backup, merge with a concurrent Excel edit,
+removal and name conflicts). The real workbook (scratchpad only, not committed): 36 loans, 725 payments, 0
+skipped, reconcile clean, write-then-parse identical.
+
+**Not done:** Phases 4–5 (not received). Publishing (needs the developer's OK). New debt #29–#30; #26 fixed.
+
+---
+
 ## 2026-12-07 · Claude Code · Loan Desk: the standalone prototype, completed and installable
 
 **Asked:** "just complete this app bro. ts not working out." The developer uploaded `loan-manager-android.html`

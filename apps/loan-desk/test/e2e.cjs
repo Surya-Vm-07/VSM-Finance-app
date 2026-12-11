@@ -1,6 +1,9 @@
 /**
- * End-to-end check of the built Loan Desk in headless Chromium at phone size.
- * Run: npm run e2e -w @vsm/loan-desk   (needs Playwright's Chromium; preinstalled in CI images)
+ * End-to-end check of the built Loan Desk in headless Chromium.
+ *   Part 1, phone (390 px): every daily flow, Excel download / re-import, backups, PIN, offline.
+ *   Part 2, desktop (1280 px): the live Excel link against a simulated file, including an
+ *   edit made in "Excel" while the app has unsaved changes, a conflict, and the backups.
+ * Run: npm run e2e -w @vsm/loan-desk   (needs Playwright's Chromium)
  *
  * Uses only made-up borrowers. Fails on any step error, console error or CSP violation.
  */
@@ -14,6 +17,398 @@ const PORT = 4311;
 const URL_ = `http://localhost:${PORT}/`;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loandesk-e2e-'));
 let failures = 0;
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
+
+function harness(p, tag) {
+  p.setDefaultTimeout(10000);
+  const errors = [];
+  p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  p.on('pageerror', (e) => errors.push(e.message));
+  p.on('dialog', (d) => {
+    if (d.type() === 'beforeunload') return d.accept();
+    errors.push(`unexpected native dialog: ${d.type()} ${d.message()}`);
+    d.dismiss();
+  });
+  const step = async (name, fn) => {
+    try { await fn(); console.log('ok   ', tag, name); }
+    catch (e) {
+      failures++;
+      console.log('FAIL ', tag, name, '-', String(e.message).split('\n')[0]);
+      await p.screenshot({ path: path.join(tmp, `fail-${failures}.png`), fullPage: true }).catch(() => {});
+    }
+  };
+  const toast = (re) => p.locator('#toast').filter({ hasText: re }).waitFor({ timeout: 8000 });
+  const nav = (name) => p.locator('#nav button', { hasText: name }).click();
+  const expectText = (text, root = p) => root.getByText(text).first().waitFor({ timeout: 8000 });
+  const cfm = p.locator('#cfm');
+  const choose = (name) => cfm.getByRole('button', { name, exact: true }).click();
+  const drawer = p.locator('#dlg');
+  const addLoan = async (o) => {
+    await nav('Loans');
+    await p.getByRole('button', { name: 'Add loan' }).click();
+    await p.locator('#f_no').fill(o.no);
+    await p.locator('#f_name').fill(o.name);
+    if (o.phone) await p.locator('#f_phone').fill(o.phone);
+    if (o.area) await p.locator('#f_native').fill(o.area);
+    await p.locator('#f_pr').fill(o.amount);
+    if (o.start) await p.locator('#f_st').fill(o.start);
+    await p.getByRole('button', { name: 'Save loan' }).click();
+    await toast(/Loan saved/);
+  };
+  const closeDrawer = () => drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  return { errors, step, toast, nav, expectText, cfm, choose, drawer, addLoan, closeDrawer };
+}
+
+async function phone(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  const p = await ctx.newPage();
+  const { errors, step, toast, nav, expectText, cfm, choose, drawer, addLoan, closeDrawer } = harness(p, '[phone]');
+  await p.goto(URL_);
+
+  await step('first run is empty and offers import', async () => {
+    await expectText('Welcome to VSM Finance');
+    await p.getByRole('button', { name: 'Import Excel workbook' }).waitFor();
+  });
+
+  await step('add a loan, record a UPI payment with a remark in its drawer', async () => {
+    await addLoan({ no: '201', name: 'Test Borrower A', phone: '98765 43210', amount: '10000', area: 'Sholai' });
+    await p.locator('#pa').fill('150');
+    await p.locator('#pm').selectOption('UPI');
+    await p.locator('#pn').fill('gpay ref 1');
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await toast(/₹150 from Test Borrower A #201 recorded/);
+    await expectText('₹9,850', drawer);
+    await expectText('gpay ref 1', drawer);
+  });
+
+  await step('Undo in the toast voids the payment and keeps it in the history', async () => {
+    await p.locator('#pa').fill('100');
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await expectText('Already paid on this day', cfm);
+    await choose('Record another payment');
+    await p.locator('#toast').getByRole('button', { name: 'Undo' }).click();
+    await toast(/Payment undone/);
+    await expectText('Voided: Undone right after entry', drawer);
+    await expectText('₹9,850', drawer);
+  });
+
+  await step('overpayment needs a decision; cancelling records nothing', async () => {
+    await p.locator('#pa').fill('20000');
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await expectText('More than the balance', cfm);
+    await choose('Cancel');
+    await expectText('₹9,850', drawer);
+  });
+
+  await step('correct a payment: old entry voided with the reason, new entry added', async () => {
+    await drawer.locator('tr', { hasText: 'gpay ref 1' }).getByRole('button', { name: 'Correct' }).click();
+    await p.locator('#q_a').fill('200');
+    await choose('Save correction');
+    await toast(/Reason is required/);
+    await p.locator('#q_why').fill('typed 150 instead of 200');
+    await choose('Save correction');
+    await toast(/Payment corrected/);
+    await expectText('Voided: Corrected: typed 150 instead of 200', drawer);
+    await expectText('₹9,800', drawer);
+    await closeDrawer();
+  });
+
+  await step('Collect: type and press Enter, the cursor moves on; duplicate guard asks', async () => {
+    await addLoan({ no: '202', name: 'Test Borrower B', amount: '5000', area: 'Tiruvarur' });
+    await closeDrawer();
+    await nav('Collect');
+    const a = p.locator('.crow', { hasText: 'Test Borrower B' }).locator('input.ci');
+    await a.fill('250');
+    await a.press('Enter');
+    await toast(/₹250 from Test Borrower B #202 recorded/);
+    await p.locator('.crow.done', { hasText: 'Test Borrower B' }).waitFor();
+    await expectText('₹450');
+    // second payment the same day from the drawer asks first
+    await p.locator('.crow', { hasText: 'Test Borrower B' }).getByRole('button', { name: 'Test Borrower B' }).click();
+    await p.locator('#pa').fill('10');
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await expectText('Already paid on this day', cfm);
+    await choose('Cancel');
+    await closeDrawer();
+  });
+
+  await step('Home: hero, 30-day chart with tooltip, backup nudge, data check', async () => {
+    await nav('Home');
+    await expectText('No backup yet.');
+    await expectText('2 of 2');
+    await expectText('active loans paid');
+    await p.locator('#chart').waitFor();
+    await p.locator('#chart g[data-i="29"] rect.hit').hover();
+    await p.locator('#tip', { hasText: '₹450' }).waitFor();
+    await p.locator('#tip', { hasText: '2 loans paid' }).waitFor();
+    await expectText('Nobody is behind');
+    if (await p.locator('.banner.crim').count()) throw new Error('data check error banner shown');
+  });
+
+  await step('audit log lists the payment, the undo and the correction', async () => {
+    await nav('Excel');
+    for (const t of ['Payment', 'Voided payment', 'Corrected payment', 'Loan added']) await expectText(t, p.locator('main'));
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Export full log (CSV)' }).click()]);
+    const f = path.join(tmp, 'audit.csv');
+    await dl.saveAs(f);
+    const csv = fs.readFileSync(f, 'utf8');
+    if (!/Corrected payment.*Test Borrower A.*"200"/.test(csv) || !csv.includes('typed 150 instead of 200') || !csv.includes('"UPI"')) throw new Error('audit CSV incomplete');
+  });
+
+  let xlsx;
+  await step('download the Excel (counts as a backup)', async () => {
+    await nav('Excel');
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Download Excel' }).click()]);
+    xlsx = path.join(tmp, 'book.xlsx');
+    await dl.saveAs(xlsx);
+    if (fs.statSync(xlsx).size < 5000) throw new Error('workbook too small');
+    await nav('Home');
+    if (await p.getByText('No backup yet.').count()) throw new Error('backup nudge still shown');
+  });
+
+  await step('wipe the phone, import the Excel back: same loans and balances', async () => {
+    await p.evaluate(async () => {
+      localStorage.clear();
+      await new Promise((r) => { const q = indexedDB.deleteDatabase('loandesk'); q.onsuccess = q.onerror = q.onblocked = () => r(); });
+    });
+    await p.reload();
+    await expectText('Welcome to VSM Finance');
+    await p.locator('#fx').setInputFiles(xlsx);
+    await toast(/Imported 2 loans/);
+    await nav('Loans');
+    await expectText('Test Borrower A');
+    await expectText('₹9,800');
+    await expectText('₹4,750');
+  });
+
+  await step('needs attention: severity, search by area, quick Collect; multi-loan badge', async () => {
+    await addLoan({ no: '204', name: 'Old Debtor', amount: '3000', area: 'Deepakudi', start: daysAgo(70) });
+    await closeDrawer();
+    await addLoan({ no: '205', name: 'Test Borrower A', amount: '2000', area: 'Sholai', start: daysAgo(20) });
+    await closeDrawer();
+    await nav('Home');
+    const row = p.locator('table.att tr', { hasText: 'Old Debtor' });
+    await row.locator('.pill.high').waitFor();
+    await p.locator('table.att tr', { hasText: 'Test Borrower A' }).locator('.pill.mid').waitFor();
+    await p.locator('#aq').fill('deepak');
+    await p.locator('table.att tbody tr').first().waitFor();
+    if ((await p.locator('table.att tbody tr').count()) !== 1) throw new Error('search did not filter');
+    await p.locator('#aq').fill('');
+    await p.locator('table.att tr', { hasText: 'Test Borrower A' }).getByRole('button', { name: '2 active loans' }).click();
+    await expectText('Combined balance', cfm);
+    await expectText('₹11,800', cfm);
+    await choose('Close');
+    await row.getByRole('button', { name: 'Collect' }).click();
+    await expectText('Collect from Old Debtor #204', cfm);
+    await p.locator('#q_a').fill('300');
+    await choose('Record');
+    await toast(/₹300 from Old Debtor #204 recorded/);
+  });
+
+  let enc;
+  await step('encrypted backup, then restore it with the passphrase', async () => {
+    await nav('Excel');
+    await p.getByRole('button', { name: 'Encrypted backup' }).click();
+    await p.locator('#q_pp1').fill('correct horse 42');
+    await p.locator('#q_pp2').fill('correct horse 42');
+    const [dl] = await Promise.all([p.waitForEvent('download'), choose('OK')]);
+    enc = path.join(tmp, 'backup.enc.json');
+    await dl.saveAs(enc);
+    const raw = fs.readFileSync(enc, 'utf8');
+    if (raw.includes('Test Borrower')) throw new Error('backup is not encrypted');
+    const chooser = p.waitForEvent('filechooser');
+    await p.getByRole('button', { name: 'Restore backup' }).click();
+    await (await chooser).setFiles(enc);
+    await p.locator('#q_pp1').fill('correct horse 42');
+    await choose('OK');
+    await expectText('4 loans', cfm);
+    await choose('Replace data');
+    await toast(/Backup restored/);
+  });
+
+  await step('PIN lock: wrong PIN refused, right PIN opens', async () => {
+    await nav('Excel');
+    await p.getByRole('button', { name: 'Set PIN' }).click();
+    await p.locator('#q_p1').fill('2580');
+    await p.locator('#q_p2').fill('2580');
+    await choose('Save');
+    await toast(/PIN saved/);
+    await p.getByRole('button', { name: 'Lock now' }).click();
+    await p.locator('#lpin').fill('1111');
+    await p.locator('#lgo').click();
+    await p.locator('#lmsg', { hasText: 'Wrong PIN' }).waitFor();
+    await p.locator('#lpin').fill('2580');
+    await p.locator('#lgo').click();
+    await expectText('Excel & settings');
+  });
+
+  await step('installable: manifest with 192 and 512 icons', async () => {
+    const m = await p.evaluate(async () => (await fetch('manifest.webmanifest')).json());
+    const sizes = m.icons.map((i) => i.sizes);
+    if (m.display !== 'standalone' || !sizes.includes('192x192') || !sizes.includes('512x512')) throw new Error(JSON.stringify(m));
+    for (const i of m.icons) {
+      const ok = await p.evaluate(async (src) => (await fetch(src)).ok, i.src);
+      if (!ok) throw new Error('missing ' + i.src);
+    }
+  });
+
+  await step('opens with no network after the first visit', async () => {
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.reload();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await ctx.setOffline(true);
+    await p.reload();
+    await p.locator('#lpin').waitFor({ timeout: 8000 });
+    await p.locator('#lpin').fill('2580');
+    await p.locator('#lgo').click();
+    await expectText('Collected today');
+    await ctx.setOffline(false);
+  });
+
+  await step('no console errors, CSP violations or native dialogs', async () => {
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+  await ctx.close();
+}
+
+/*
+ * A simulated linked Excel file: showOpenFilePicker returns a handle backed by memory,
+ * with the same calls the app uses (getFile, createWritable, permissions). The test edits
+ * the "file" with the page's own ExcelJS, the way a person would in Excel.
+ */
+const FAKE_FSA = () => {
+  const store = { name: 'VSM Finance.xlsx', bytes: null, mtime: 1, writes: 0 };
+  window.__xl = store;
+  const handle = {
+    kind: 'file',
+    name: store.name,
+    async getFile() { return new File([store.bytes], store.name, { lastModified: store.mtime }); },
+    async queryPermission() { return 'granted'; },
+    async requestPermission() { return 'granted'; },
+    async createWritable() {
+      let buf = null;
+      return {
+        async write(b) { buf = new Uint8Array(b.buffer ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : b); },
+        async close() { store.bytes = buf; store.mtime += 1000; store.writes++; },
+        async abort() { buf = null; },
+      };
+    },
+  };
+  window.showOpenFilePicker = async () => [handle];
+};
+
+async function desktop(browser, xlsxPath) {
+  if (!fs.existsSync(xlsxPath)) {
+    failures++;
+    console.log('FAIL  [desk]  skipped: the phone part did not produce a workbook');
+    return;
+  }
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  await ctx.addInitScript(FAKE_FSA);
+  const p = await ctx.newPage();
+  const { errors, step, toast, nav, expectText, cfm, choose, drawer, addLoan } = harness(p, '[desk] ');
+  await p.goto(URL_);
+  const bytes = [...fs.readFileSync(xlsxPath)];
+  await p.evaluate((b) => { window.__xl.bytes = new Uint8Array(b); }, bytes);
+  // "Excel" edits: load the file with the page's ExcelJS, change cells, save with a new time.
+  // ops: {sheet, addr, value} | {sheet, addr, date:'YYYY-MM-DD'} | {sheet, clearAmount}
+  const excelEdit = (ops) => p.evaluate(async (ops) => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(window.__xl.bytes);
+    for (const o of ops) {
+      const ws = wb.getWorksheet(o.sheet);
+      if (o.clearAmount !== undefined) {
+        for (let r = 5; r < 106; r++) if (ws.getCell(r, 3).value === o.clearAmount) { ws.getCell(r, 2).value = null; ws.getCell(r, 3).value = null; }
+      } else if (o.date) ws.getCell(o.addr).value = new Date(o.date + 'T00:00:00Z');
+      else ws.getCell(o.addr).value = o.value;
+    }
+    window.__xl.bytes = new Uint8Array(await wb.xlsx.writeBuffer());
+    window.__xl.mtime += 1000;
+  }, ops);
+  const payInDrawer = async (name, amount) => {
+    await nav('Loans');
+    await p.getByRole('button', { name, exact: true }).first().click();
+    await p.locator('#pa').fill(amount);
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await choose('Record another payment'); // already paid today in the phone part
+  };
+  const readBook = () => p.evaluate(async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(window.__xl.bytes);
+    const o = {};
+    wb.eachSheet((ws) => { const pays = []; for (let r = 5; r < 106; r++) { const v = ws.getCell(r, 3).value; if (typeof v === 'number') pays.push(v); } o[ws.name] = { name: ws.getCell('B2').value, pays, d5: ws.getCell('D5').value }; });
+    return o;
+  });
+
+  await step('link the Excel file: loans come in', async () => {
+    await nav('Excel');
+    await p.getByRole('button', { name: 'Link Excel file' }).click();
+    await toast(/Excel: 0 changed, 2 new/);
+    await expectText('VSM Finance.xlsx · synced');
+  });
+
+  await step('a payment in the app is written into the file, after a backup', async () => {
+    await payInDrawer('Test Borrower A', '75.50');
+    await toast(/Saved to VSM Finance.xlsx/);
+    await p.keyboard.press('Escape');
+    const book = await readBook();
+    if (!book['201'].pays.includes(75.5)) throw new Error('payment not in file: ' + JSON.stringify(book['201'].pays));
+    if (book['201'].d5.formula !== 'SUM(E2-C106)') throw new Error('balance formula changed');
+    await nav('Excel');
+    await p.locator('#bklist', { hasText: /VSM_Finance_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.xlsx/ }).waitFor();
+  });
+
+  await step('an edit made in Excel merges into the app without losing the app\'s own new payment', async () => {
+    // Excel adds a payment for B while the app (busy) records one for A; nothing may be lost.
+    await excelEdit([{ sheet: '202', addr: 'B6', date: '2026-01-05' }, { sheet: '202', addr: 'C6', value: 99 }]);
+    await payInDrawer('Test Borrower A', '12');
+    await p.keyboard.press('Escape');
+    await toast(/Saved to VSM Finance.xlsx/);
+    const book = await readBook();
+    if (!book['202'].pays.includes(99)) throw new Error('Excel edit lost: ' + JSON.stringify(book['202'].pays));
+    if (!book['201'].pays.includes(12)) throw new Error('app payment lost: ' + JSON.stringify(book['201'].pays));
+  });
+
+  await step('a payment deleted in Excel needs a decision; "Use Excel" voids it with a reason', async () => {
+    await excelEdit([{ sheet: '202', clearAmount: 99 }]);
+    await p.locator('.banner', { hasText: 'needs your decision' }).waitFor({ timeout: 10000 });
+    await p.getByRole('button', { name: 'Review changes' }).first().click();
+    await expectText('Payments removed in Excel', cfm);
+    await choose("Use Excel's version");
+    await nav('Loans');
+    await p.getByRole('button', { name: 'Test Borrower B', exact: true }).first().click();
+    await expectText('Voided: Removed in Excel', drawer);
+  });
+
+  await step('a name changed in both places: "Keep the app" writes the app version back', async () => {
+    await drawer.getByRole('button', { name: 'Edit loan' }).click();
+    await p.locator('#f_name').fill('Borrower B (app)');
+    // the edit is saved to Excel right away, so make the conflicting Excel edit first by pausing writes
+    await excelEdit([{ sheet: '202', addr: 'B2', value: 'Borrower B (excel)' }]);
+    await p.getByRole('button', { name: 'Save loan' }).click();
+    await p.locator('.banner', { hasText: 'needs your decision' }).waitFor({ timeout: 10000 });
+    await p.keyboard.press('Escape');
+    await p.getByRole('button', { name: 'Review changes' }).first().click();
+    await expectText('Changed in both places', cfm);
+    await choose("Keep the app's version");
+    await toast(/Saved to VSM Finance.xlsx/);
+    const book = await readBook();
+    if (book['202'].name !== 'Borrower B (app)') throw new Error('app version not written: ' + book['202'].name);
+  });
+
+  await step('desktop screenshots for review', async () => {
+    await nav('Home');
+    await p.screenshot({ path: path.join(tmp, 'desktop-home.png'), fullPage: true });
+    await nav('Collect');
+    await p.screenshot({ path: path.join(tmp, 'desktop-collect.png'), fullPage: true });
+  });
+
+  await step('no console errors, CSP violations or native dialogs', async () => {
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+  await ctx.close();
+}
 
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'serve.mjs')], {
@@ -23,161 +418,13 @@ async function main() {
   await new Promise((r) => setTimeout(r, 600));
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
-    const p = await ctx.newPage();
-    const errors = [];
-    p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    p.on('pageerror', (e) => errors.push(e.message));
-    p.on('dialog', (d) => d.accept());
-    const toast = (re) => p.locator('#toast').filter({ hasText: re }).waitFor({ timeout: 8000 });
-    const nav = (name) => p.locator('#nav button', { hasText: name }).click();
-
-    const step = async (name, fn) => {
-      try { await fn(); console.log('ok   ', name); }
-      catch (e) {
-        failures++;
-        console.log('FAIL ', name, '-', String(e.message).split('\n')[0]);
-        await p.screenshot({ path: path.join(tmp, `fail-${failures}.png`), fullPage: true }).catch(() => {});
-      }
-    };
-    const expectText = async (text) => { await p.getByText(text).first().waitFor({ timeout: 8000 }); };
-
-    await p.goto(URL_);
-
-    await step('first run is empty and offers import', async () => {
-      await expectText('Welcome to VSM Finance');
-      await p.getByRole('button', { name: 'Import Excel workbook' }).waitFor();
-    });
-
-    const addLoan = async (no, name, phone, amount) => {
-      await nav('Loans');
-      await p.getByRole('button', { name: 'Add loan' }).click();
-      await p.locator('#f_no').fill(no);
-      await p.locator('#f_name').fill(name);
-      await p.locator('#f_phone').fill(phone);
-      await p.locator('#f_pr').fill(amount);
-      await p.getByRole('button', { name: 'Save loan' }).click();
-      await toast(/Loan saved/);
-    };
-
-    await step('add a loan by hand, then a payment in its passbook', async () => {
-      await addLoan('201', 'Test Borrower A', '98765 43210', '10000');
-      await p.locator('#pa').fill('150');
-      await p.getByRole('button', { name: 'Add payment' }).click();
-      await toast(/Payment added/);
-      await expectText('₹9,850');
-      await p.getByRole('button', { name: 'Close', exact: true }).click();
-    });
-
-    await step('collect from the Collect tab with one tap (usual amount)', async () => {
-      await addLoan('202', 'Test Borrower B', '', '5000');
-      await p.getByRole('button', { name: 'Close', exact: true }).click();
-      await nav('Collect');
-      const row = p.locator('.col', { hasText: 'Test Borrower B' });
-      await row.locator('input.ci').fill('250');
-      await row.getByRole('button', { name: 'Add', exact: true }).click();
-      await toast(/₹250 added for Test Borrower B/);
-      await p.getByText('₹400', { exact: false }).first().waitFor();
-    });
-
-    await step('home shows today and nudges for a backup', async () => {
-      await nav('Home');
-      await expectText('No backup yet.');
-      await expectText('2 of 2 active loans paid');
-    });
-
-    let xlsx;
-    await step('download the updated Excel (counts as a backup)', async () => {
-      await nav('Excel');
-      const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Download updated Excel' }).click()]);
-      xlsx = path.join(tmp, 'book.xlsx');
-      await dl.saveAs(xlsx);
-      if (fs.statSync(xlsx).size < 5000) throw new Error('workbook too small');
-      await nav('Home');
-      if (await p.getByText('No backup yet.').count()) throw new Error('backup nudge still shown');
-    });
-
-    await step('wipe the phone, import the Excel back: same loans and balances', async () => {
-      await p.evaluate(async () => {
-        localStorage.clear();
-        await new Promise((r) => { const q = indexedDB.deleteDatabase('loandesk'); q.onsuccess = q.onerror = q.onblocked = () => r(); });
-      });
-      await p.reload();
-      await expectText('Welcome to VSM Finance');
-      await p.locator('#fx').setInputFiles(xlsx);
-      await toast(/Imported 2 loans/);
-      await nav('Loans');
-      await expectText('Test Borrower A');
-      await expectText('₹9,850');
-      await expectText('₹4,750');
-    });
-
-    let enc;
-    await step('encrypted backup, then restore it with the passphrase', async () => {
-      await nav('Excel');
-      await p.getByRole('button', { name: 'Encrypted backup' }).click();
-      await p.locator('#pp1').fill('correct horse 42');
-      await p.locator('#pp2').fill('correct horse 42');
-      const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#ppo').click()]);
-      enc = path.join(tmp, 'backup.enc.json');
-      await dl.saveAs(enc);
-      const raw = fs.readFileSync(enc, 'utf8');
-      if (raw.includes('Test Borrower')) throw new Error('backup is not encrypted');
-      const chooser = p.waitForEvent('filechooser');
-      await p.getByRole('button', { name: 'Restore backup' }).click();
-      await (await chooser).setFiles(enc);
-      await p.locator('#pp1').fill('correct horse 42');
-      await p.locator('#ppo').click();
-      await toast(/Backup restored/);
-    });
-
-    await step('PIN lock: wrong PIN refused, right PIN opens', async () => {
-      await nav('Excel');
-      await p.getByRole('button', { name: 'Set PIN' }).click();
-      await p.locator('#pn1').fill('2580');
-      await p.locator('#pn2').fill('2580');
-      await p.getByRole('button', { name: 'Save', exact: true }).click();
-      await toast(/PIN saved/);
-      await p.getByRole('button', { name: 'Lock now' }).click();
-      await p.locator('#lpin').fill('1111');
-      await p.locator('#lgo').click();
-      await p.locator('#lmsg', { hasText: 'Wrong PIN' }).waitFor();
-      await p.locator('#lpin').fill('2580');
-      await p.locator('#lgo').click();
-      await expectText('Excel & settings');
-    });
-
-    await step('installable: manifest with 192 and 512 icons', async () => {
-      const m = await p.evaluate(async () => (await fetch('manifest.webmanifest')).json());
-      const sizes = m.icons.map((i) => i.sizes);
-      if (m.display !== 'standalone' || !sizes.includes('192x192') || !sizes.includes('512x512')) throw new Error(JSON.stringify(m));
-      for (const i of m.icons) {
-        const ok = await p.evaluate(async (src) => (await fetch(src)).ok, i.src);
-        if (!ok) throw new Error('missing ' + i.src);
-      }
-    });
-
-    await step('opens with no network after the first visit', async () => {
-      await p.evaluate(() => navigator.serviceWorker.ready);
-      await p.reload();
-      await p.evaluate(() => navigator.serviceWorker.ready);
-      await ctx.setOffline(true);
-      await p.reload();
-      await p.locator('#lpin').waitFor({ timeout: 8000 });
-      await p.locator('#lpin').fill('2580');
-      await p.locator('#lgo').click();
-      await expectText('Collected today');
-      await ctx.setOffline(false);
-    });
-
-    await step('no console errors or CSP violations', async () => {
-      if (errors.length) throw new Error(errors.join(' | '));
-    });
+    await phone(browser);
+    await desktop(browser, path.join(tmp, 'book.xlsx'));
   } finally {
     await browser.close();
     server.kill();
   }
-  console.log(failures ? `\n${failures} step(s) failed. Screenshots in ${tmp}` : '\nAll steps passed.');
+  console.log(failures ? `\n${failures} step(s) failed. Screenshots in ${tmp}` : `\nAll steps passed. Screenshots in ${tmp}`);
   process.exit(failures ? 1 : 0);
 }
 

@@ -1,0 +1,147 @@
+/*
+ * Three-way merge between the app and the Excel file.
+ *   B (base)     what Excel held at the last sync
+ *   L (local)    the app's loan (payment records)
+ *   N (incoming) what Excel holds now ([date, paise] pairs)
+ * Excel only stores date and amount, so payments are compared as multisets of "date|paise".
+ *
+ * Nothing is lost silently. Additions on either side merge automatically. These need a
+ * person to decide (report.review): a field changed differently on both sides, payments
+ * removed in Excel, and sheets deleted in Excel. `policy` says how they are resolved:
+ *   'excel'  take Excel's version (removed payments are voided with a reason, not deleted)
+ *   'app'    keep the app's version (it is written back to Excel on the next save)
+ */
+import { FIELDS, livePays, livePairs, newId, pick, sortPays } from './model.js';
+
+const key = (d, a) => `${d}|${a}`;
+
+export function multiset(pairs) {
+  const m = new Map();
+  for (const [d, a] of pairs) m.set(key(d, a), (m.get(key(d, a)) || 0) + 1);
+  return m;
+}
+
+export function sameMultiset(a, b) {
+  const A = multiset(a);
+  const B = multiset(b);
+  if (A.size !== B.size) return false;
+  for (const [k, n] of A) if (B.get(k) !== n) return false;
+  return true;
+}
+
+export function isDirty(l, B) {
+  return !B || FIELDS.some((f) => l[f] !== B[f]) || !sameMultiset(livePairs(l), B.pays);
+}
+
+const excelPay = (k) => {
+  const [d, a] = k.split('|');
+  return { id: newId('p'), d, a: Number(a), m: '', n: '', at: 0, src: 'excel', v: null };
+};
+
+/** Merge one loan. Returns {loan, conflicts, added, removed}; `loan` is a new object. */
+export function mergeLoan(B, L, N, policy, now) {
+  const loan = { ...L, pays: L.pays.map((p) => ({ ...p })), sheet: N.sheet, id: N.id };
+  if ('xlBal' in N) loan.xlBal = N.xlBal;
+  else delete loan.xlBal;
+  const conflicts = [];
+  for (const f of FIELDS) {
+    const l = L[f];
+    const n = N[f];
+    if (l === n) continue;
+    let conflict = false;
+    if (B) {
+      if (l === B[f]) loan[f] = n; // only Excel changed it
+      else if (n === B[f]) loan[f] = l; // only the app changed it
+      else conflict = true;
+    } else if (n === '' || n === undefined) loan[f] = l;
+    else if (l === '' || l === undefined) loan[f] = n;
+    else conflict = true;
+    if (conflict) {
+      conflicts.push({ f, app: l, excel: n });
+      loan[f] = policy === 'app' ? l : n;
+    }
+  }
+
+  const Lm = multiset(livePairs(L));
+  const Nm = multiset(N.pays);
+  const Bm = B ? multiset(B.pays) : new Map();
+  const keys = new Set([...Lm.keys(), ...Nm.keys(), ...Bm.keys()]);
+  const added = [];
+  const removed = [];
+  for (const k of keys) {
+    const l = Lm.get(k) || 0;
+    const n = Nm.get(k) || 0;
+    const b = Bm.get(k) || 0;
+    if (!B) {
+      // Never synced: take the union. Excel copies of app payments are the same payments.
+      for (let i = l; i < n; i++) added.push(excelPay(k));
+      continue;
+    }
+    const lAdd = Math.max(l - b, 0);
+    const lRem = Math.max(b - l, 0);
+    const nAdd = Math.max(n - b, 0);
+    const nRem = Math.max(b - n, 0);
+    // Excel added more than the app did on the same date and amount: new payments.
+    for (let i = 0; i < nAdd - lAdd; i++) added.push(excelPay(k));
+    // Excel removed payments the app still has: a person decides.
+    const gone = nRem - lRem;
+    if (gone > 0) {
+      const live = loan.pays.filter((p) => !p.v && key(p.d, p.a) === k).sort((x, y) => y.at - x.at);
+      removed.push(...live.slice(0, gone));
+    }
+  }
+  loan.pays.push(...added);
+  if (policy === 'excel') {
+    for (const p of removed) p.v = { at: now, r: 'Removed in Excel' };
+  }
+  sortPays(loan.pays);
+  return { loan, conflicts, added, removed };
+}
+
+/**
+ * Merge a whole workbook into the app state.
+ * state: {loans, base, del}. incoming: parsed loans from Excel.
+ * Returns the next {loans, base, del} plus a report; the caller saves only if it accepts.
+ */
+export function planSync(state, incoming, policy, now) {
+  const report = { addedLoans: [], changedLoans: [], newPays: 0, conflicts: [], removedPays: [], removedSheets: [] };
+  const inIds = new Set(incoming.map((N) => N.id));
+  const byId = new Map(state.loans.map((l) => [l.id, l]));
+  const del = new Set(state.del);
+  const next = [];
+  for (const N of incoming) {
+    if (del.has(N.id)) continue; // deleted in the app; the sheet goes on the next save
+    const L = byId.get(N.id);
+    if (!L) {
+      next.push({ ...pick(N), ...('xlBal' in N ? { xlBal: N.xlBal } : {}), pays: N.pays.map(([d, a]) => excelPay(key(d, a))) });
+      report.addedLoans.push(N.id);
+      continue;
+    }
+    const m = mergeLoan(state.base[N.id] || null, L, N, policy, now);
+    const tag = { id: L.id, no: L.no, name: L.name };
+    for (const c of m.conflicts) report.conflicts.push({ ...tag, ...c });
+    for (const p of m.removed) report.removedPays.push({ ...tag, pay: p.id, d: p.d, a: p.a });
+    report.newPays += m.added.length;
+    if (m.added.length || FIELDS.some((f) => m.loan[f] !== L[f]) || (policy === 'excel' && m.removed.length)) {
+      report.changedLoans.push(L.id);
+    }
+    next.push(m.loan);
+  }
+  for (const L of state.loans) {
+    if (inIds.has(L.id)) continue;
+    if (state.base[L.id]) {
+      report.removedSheets.push({ id: L.id, no: L.no, name: L.name, live: livePays(L).length });
+      if (policy === 'excel') continue;
+    }
+    next.push(L);
+  }
+  const base = {};
+  for (const N of incoming) base[N.id] = { ...pick(N), pays: N.pays.map((p) => [p[0], p[1]]) };
+  return {
+    loans: next,
+    base,
+    del: state.del.filter((id) => inIds.has(id)),
+    report,
+    review: report.conflicts.length + report.removedPays.length + report.removedSheets.length > 0,
+  };
+}

@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| Last updated | 2026-12-05 |
+| Last updated | 2026-12-11 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
-| Tests | **240 / 240 passing** (18 files); acceptance 124 / 124; Loan Desk e2e 11 / 11 |
+| Tests | **266 / 266 passing** (20 files); acceptance 124 / 124; Loan Desk e2e 23 / 23 (phone 16, desktop 7) |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
 | Build | `vite build` OK; main bundle ≈ 526 KB (162 KB gzipped) |
 
@@ -24,6 +24,9 @@
 > - [x] Imports the real workbook exactly (36 loans, 725 payments, totals identical; checked locally, data not committed)
 > - [x] Installable (manifest, icons), opens offline (service worker), persistent-storage request, backup nudge
 > - [x] Phone loan list shows balance and status (was hidden below 820 px)
+> - [x] 2026-12-11 Phase 2 (financial integrity, Excel safety) and Phase 3 (Home, Needs Attention, Collect) of the
+>   production brief; see `apps/loan-desk/AUDIT_REPORT.md` §6 for findings B1–B13 and how each was fixed
+> - [ ] Phases 4–5 of that brief: the message was cut off after "Collect … optional remark"; waiting for the rest
 > - [ ] Published: needs the developer's go-ahead (Pages on, then run `loan-desk-pages.yml`)
 
 **Phase:** Steps 1–2 done. Step 3 (loan engine + sync) done for ledger, borrower and loan rows. The core field
@@ -69,8 +72,10 @@ passbook, reverse. No native (Step 6) work yet.
 
 ## 2. Repository tree and key file map
 
-`apps/loan-desk/`: the standalone Loan Desk (shell.html, app.js, sw.js, manifest, icons, build.mjs,
-scripts/serve.mjs, test/build.test.ts, test/e2e.cjs). `.github/workflows/loan-desk-pages.yml`: manual deploy.
+`apps/loan-desk/`: the standalone Loan Desk. `src/core/*.js` pure modules (money, dates, model, merge,
+integrity, excel, state); `src/app/NN-*.js` app parts concatenated by `build.mjs`; shell.html, sw.js,
+manifest, icons; tests `test/core.test.ts`, `test/excel.test.ts`, `test/build.test.ts`, `test/e2e.cjs`;
+`AUDIT_REPORT.md`. `.github/workflows/loan-desk-pages.yml`: manual deploy.
 
 ```
 CLAUDE.md                     Agent operating rules, invariants, mandatory workflow
@@ -285,9 +290,11 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
 23. **Tamil UI strings (125 new keys) need native-speaker review**, like the reminder text (#10).
 24. **"Collected today" counts what this device holds.** For an owner it includes everything pulled; an agent's phone only sees its branch. It is not a cash-in-hand reconciliation; that needs a day-close flow.
 25. **Main bundle passed 500 KB** (526 KB, 162 KB gzipped). Split the loan screens and the sync engine into lazy chunks before Step 6.
-26. **Loan Desk keeps money as 2-decimal rupee floats** (the prototype's format, matching the Excel cells), rounded with `r2` after each sum. Exact for whole-rupee and paise amounts at this scale; it does not follow invariant 1 of the React app.
+26. ~~Loan Desk keeps money as rupee floats.~~ **Fixed 2026-12-11:** integer paise end to end (`src/core/money.js`); rupees only at the Excel cell boundary.
 27. **Loan Desk data is single-device.** No sync: the Excel file or a backup is the way to move or share the book. Two phones collecting on the same loans will diverge.
 28. **Loan Desk "days missed" counts days since the last payment** (Sundays skipped if set), not a schedule. That is the prototype's model, which suits open-ended daily collection.
+29. **Loan Desk `backups/` folder needs Chrome or Edge on a computer.** On Android the 20 rolling pre-write backups live only in the app's IndexedDB (downloadable). A browser cannot do a manual temp-then-rename; the atomic replace is Chrome's swap-file `createWritable` stream.
+30. **Loan Desk "expected today"** is Σ min(usual installment, balance at the start of the day) over active loans, 0 on Sunday when Sundays are skipped. It is an estimate from payment habit, not a contracted schedule (see #28).
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
 ## 5. Gemini review request block
@@ -381,5 +388,18 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
     manager's approval instead of a same-day self-reversal?
 25. **Loans list order.** Overdue (most days late first), then grace, then on-track, then closed. Is "due today"
     the better first group for an agent's morning?
+
+**Loan Desk Phases 2–3 (new, 2026-12-11; `apps/loan-desk`, see its AUDIT_REPORT.md)**
+26. **Three-way Excel merge** (`src/core/merge.js`). Payments merge as `date|paise` multisets against the last
+    synced base. Break it: two equal payments on one day where Excel removes one, a sheet renamed (not deleted),
+    a loan number changed in Excel, a payment edited (removal plus addition) on both sides.
+27. **Write pipeline** (`src/app/20-excel.js` `pushXl`): hash check → build and parse-back verify → backup →
+    mtime/size re-check → `createWritable` → read-back hash. Is the window between the re-check and `close()`
+    acceptable, given a browser has no file lock?
+28. **Reconciliation** (`src/core/integrity.js`). Are any checks missing for a daily-collection book (for example a
+    payment after the loan was closed, or a principal changed after payments)?
+29. **Collect and Home UX.** Undo toast 10 s; overpay asks (Cancel / Record anyway / Record the balance and close);
+    a second payment on the same day asks. "Expected today" is the habit-based estimate in debt #30. Is that the
+    right number to call a "target"?
 
 ---

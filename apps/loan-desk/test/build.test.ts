@@ -35,7 +35,16 @@ describe('Loan Desk build', () => {
     const app = scripts()[1]!;
     expect(app).not.toContain('SEED');
     expect(app).not.toMatch(/(?<!\d)[6-9]\d{9}(?!\d)/);
-    expect(app).toContain("cleanState({loans:[],base:{}})");
+    expect(app).toContain('return cleanState({ loans: [] });'); // first run starts empty
+  });
+
+  it('bundles the core modules and app parts into one strict script that parses', () => {
+    const app = scripts()[1]!;
+    expect(app.startsWith("(() => {\n'use strict';")).toBe(true);
+    for (const m of ['money', 'dates', 'model', 'merge', 'integrity', 'excel', 'state']) expect(app).toContain(`const __${m} = (() => {`);
+    expect(app).not.toMatch(/^\s*(import|export)\s/m);
+    expect(app).not.toMatch(/\b(eval|innerHTML\s*\+=|document\.write)\b/);
+    expect(() => new Function(app)).not.toThrow();
   });
 
   it('caches every file the page needs for offline use, under a content-derived version', () => {

@@ -9,8 +9,8 @@
  * edit to src/app.js can never leave a stale hash (which would blank the app).
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -19,10 +19,38 @@ const out = join(here, 'dist');
 
 const sha = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 
+/** Core modules in dependency order. Each is plain ESM, unit-tested on its own in Node. */
+export const CORE = ['money', 'dates', 'model', 'merge', 'integrity', 'excel', 'state'];
+
+const IMPORT = /^import\s*\{([^}]*)\}\s*from\s*'(\.{1,2}\/[^']+)';?[ \t]*$/gm;
+const EXPORTED = /^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)/gm;
+const ns = (path) => `__${basename(path, '.js')}`;
+const rewriteImports = (code) => code.replace(IMPORT, (_, names, path) => `const {${names}} = ${ns(path)};`);
+
+/**
+ * One classic script, no module loader: every core module becomes a namespace object
+ * (its own scope, so names never collide) and the app parts share one strict scope.
+ */
+export function bundle() {
+  const parts = [];
+  for (const name of CORE) {
+    const code = readFileSync(src(`core/${name}.js`), 'utf8');
+    const names = [...code.matchAll(EXPORTED)].map((m) => m[1]);
+    const body = rewriteImports(code).replace(/^export\s+/gm, '');
+    parts.push(`const __${name} = (() => {\n${body}\nreturn { ${names.join(', ')} };\n})();`);
+  }
+  const appFiles = readdirSync(src('app')).filter((f) => f.endsWith('.js')).sort();
+  for (const f of appFiles) parts.push(`/* ${f} */\n${rewriteImports(readFileSync(src(`app/${f}`), 'utf8'))}`);
+  const out = `(() => {\n'use strict';\n${parts.join('\n')}\n})();\n`;
+  const left = /^\s*(import|export)\s/m.exec(out);
+  if (left) throw new Error(`unbundled ${left[1]} statement left in the app script`);
+  return out;
+}
+
 export function build() {
   // ExcelJS 4.4.0 (MIT, vendor/exceljs-LICENSE) is vendored so the build needs no npm install.
   const excel = readFileSync(join(here, 'vendor', 'exceljs-4.4.0.min.js'), 'utf8');
-  const app = readFileSync(src('app.js'), 'utf8');
+  const app = bundle();
   for (const [name, code] of [['exceljs', excel], ['app', app]]) {
     if (code.includes('</script')) throw new Error(`${name} contains "</script" and cannot be inlined`);
   }
