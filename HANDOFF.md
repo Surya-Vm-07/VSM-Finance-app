@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| Last updated | 2026-12-11 |
+| Last updated | 2026-12-15 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
 | Tests | **266 / 266 passing** (20 files); acceptance 124 / 124; Loan Desk e2e 23 / 23 (phone 16, desktop 7) |
@@ -27,7 +27,8 @@
 > - [x] 2026-12-11 Phase 2 (financial integrity, Excel safety) and Phase 3 (Home, Needs Attention, Collect) of the
 >   production brief; see `apps/loan-desk/AUDIT_REPORT.md` §6 for findings B1–B13 and how each was fixed
 > - [ ] Phases 4–5 of that brief: the message was cut off after "Collect … optional remark"; waiting for the rest
-> - [ ] Published: needs the developer's go-ahead (Pages on, then run `loan-desk-pages.yml`)
+> - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
+>   sandbox, so unverified by the agent. The developer reports something broken there, details pending)
 
 **Phase:** Steps 1–2 done. Step 3 (loan engine + sync) done for ledger, borrower and loan rows. The core field
 flow of Step 5 is usable in the browser preview: create a borrower and loan, list loans, collect, see the

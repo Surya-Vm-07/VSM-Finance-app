@@ -93,5 +93,8 @@ Exports keep this layout, including the `SUM` formulas.
 
 ## Publishing
 
+Live at **<https://surya-vm-07.github.io/VSM-Finance-app/>**.
+
 `.github/workflows/loan-desk-pages.yml` deploys `dist/` to GitHub Pages. It only runs when started
-by hand. Before the first run, turn on Pages once: **Settings → Pages → Source: GitHub Actions**.
+by hand (Actions → **Loan Desk → GitHub Pages** → Run workflow) and should be run again after each change.
+Pages is set to **Settings → Pages → Source: GitHub Actions**.

@@ -4,6 +4,10 @@ Offline-first, multi-tenant micro-finance collection app for Android
 (React 19 + TypeScript + Vite + Tailwind v4 + Capacitor 8, Supabase/PostgreSQL backend,
 SQLCipher on device).
 
+> **Use the app now:** the Loan Desk, the offline collection app in use today, is at
+> **<https://surya-vm-07.github.io/VSM-Finance-app/>**. Open it in Chrome on Android and choose **Add to Home screen**. Loans stay on the
+> phone; the site holds only the app. Details: [apps/loan-desk/README.md](apps/loan-desk/README.md).
+
 > **Build status:** Steps 1–2 of 6 are complete (scaffolding, database & security layer), plus the pure
 > loan engine and AI engine. Sync manager, Excel, collection screens and the Android project follow.
 > Live state: [HANDOFF.md](HANDOFF.md) · rules for agents: [CLAUDE.md](CLAUDE.md) ·

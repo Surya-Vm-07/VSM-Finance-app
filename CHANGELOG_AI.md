@@ -33,6 +33,8 @@ skipped, reconcile clean, write-then-parse identical.
 
 **Not done:** Phases 4–5 (not received). Publishing (needs the developer's OK). New debt #29–#30; #26 fixed.
 
+**Follow-up (2026-12-15):** the developer turned on Pages and deployed. The live link is in both READMEs and HANDOFF. The agent cannot reach github.io; a local copy served under `/VSM-Finance-app/` at Pixel 7 size loads with no errors, and the service worker's scope is the subpath. The developer reports something broken on the live site; details pending.
+
 ---
 
 ## 2026-12-07 · Claude Code · Loan Desk: the standalone prototype, completed and installable
