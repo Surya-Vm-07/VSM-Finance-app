@@ -1,11 +1,19 @@
 # Publishes the Loan Desk (apps/loan-desk) to GitHub Pages so it can be installed on
-# Android from Chrome. Manual only: Actions → "Loan Desk → GitHub Pages" → Run workflow.
-# One-time setup: Settings → Pages → Source: "GitHub Actions".
+# Android from Chrome. Runs on every push that touches the Loan Desk, and by hand from
+# Actions → "Loan Desk → GitHub Pages" → Run workflow.
+# One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
 # The site holds only the app; every loan stays in the phone's own storage.
+#
+# The build needs only Node (no npm install), so a registry or lockfile problem cannot
+# stop a deploy. Tests run in the normal `npm test` gate, not here.
 name: Loan Desk → GitHub Pages
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'apps/loan-desk/**'
+      - '.github/workflows/loan-desk-pages.yml'
 
 permissions:
   contents: read
@@ -24,10 +32,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx vitest run --project loan-desk
-      - run: npm run build -w @vsm/loan-desk
+      # Fails with a clear message if Pages is not switched on (Source: GitHub Actions).
+      - uses: actions/configure-pages@v5
+      - run: node apps/loan-desk/build.mjs
+      - name: Check the build
+        run: |
+          test -s apps/loan-desk/dist/index.html
+          test -s apps/loan-desk/dist/sw.js
+          test -s apps/loan-desk/dist/manifest.webmanifest
+          ls -la apps/loan-desk/dist
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/loan-desk/dist

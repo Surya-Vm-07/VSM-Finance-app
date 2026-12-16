@@ -130,6 +130,11 @@ Exports keep this layout, including the `SUM` formulas.
 
 Live at **<https://surya-vm-07.github.io/VSM-Finance-app/>**.
 
-`.github/workflows/loan-desk-pages.yml` deploys `dist/` to GitHub Pages. It only runs when started
-by hand (Actions → **Loan Desk → GitHub Pages** → Run workflow) and should be run again after each change.
-Pages is set to **Settings → Pages → Source: GitHub Actions**.
+`.github/workflows/loan-desk-pages.yml` deploys `dist/` to GitHub Pages on every push that touches
+`apps/loan-desk/`, and by hand (Actions → **Loan Desk → GitHub Pages** → Run workflow). It builds with
+plain Node, no `npm install`.
+
+One-time setup, or the site shows GitHub's "There isn't a GitHub Pages site here" 404:
+**Settings → Pages → Build and deployment → Source: GitHub Actions**. If the deploy job then fails with
+a branch-protection message, open **Settings → Environments → github-pages** and allow the branch you
+deploy from.

@@ -32,9 +32,8 @@
 >   prototype-pollution guards, PIN auto-lock 15 min; new brand mark and dark UI, Collect grid with ⋯ menu and
 >   settle dialog, one-row filter bar. Findings C1–C12 in `apps/loan-desk/AUDIT_REPORT.md` §7
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
->   sandbox, so unverified by the agent. The developer reported "something is broken" there without details;
->   not reproduced locally (subpath build serves fine). Needs a screenshot or the error text. Re-run the Pages
->   workflow after this change)
+>   sandbox, so unverified by the agent. The developer's screenshot (2026-12-16) shows GitHub's
+>   "There isn't a GitHub Pages site here" 404: nothing has been deployed yet. See debt #33)
 
 **Phase:** Steps 1–2 done. Step 3 (loan engine + sync) done for ledger, borrower and loan rows. The core field
 flow of Step 5 is usable in the browser preview: create a borrower and loan, list loans, collect, see the
@@ -306,7 +305,10 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
     workbook, so a second device or a fresh import starts without them until "Merge as …" is pressed again.
 32. **Loan Desk Tamil UI.** The Loan Desk is English only; the `en.json`/`ta.json` parity rule applies to
     `apps/mobile`, not to this page.
-33. **Loan Desk "something is broken" on Pages** (2026-12-15) is still undiagnosed: no screenshot or error yet.
+33. **Loan Desk Pages site returns GitHub's 404** "There isn't a GitHub Pages site here" (developer screenshot,
+    2026-12-16): no deployment has succeeded. The workflow now builds with plain Node (no `npm ci`), runs
+    `configure-pages` for a clear error, and deploys on push. Still to confirm by the developer: Settings → Pages
+    source is "GitHub Actions", and the latest run is green (the agent cannot read Actions or Pages through its proxy).
 30. **Loan Desk "expected today"** is Σ min(usual installment, balance at the start of the day) over active loans, 0 on Sunday when Sundays are skipped. It is an estimate from payment habit, not a contracted schedule (see #28).
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
