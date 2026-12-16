@@ -27,8 +27,14 @@
 > - [x] 2026-12-11 Phase 2 (financial integrity, Excel safety) and Phase 3 (Home, Needs Attention, Collect) of the
 >   production brief; see `apps/loan-desk/AUDIT_REPORT.md` §6 for findings B1–B13 and how each was fixed
 > - [ ] Phases 4–5 of that brief: the message was cut off after "Collect … optional remark"; waiting for the rest
+> - [x] 2026-12-16 upgrade pass: IST business dates, area-name aliases, offline queue with "N pending sync",
+>   strict amounts and double-submit guard, formula-injection escaping in .xlsx/.csv, file validation,
+>   prototype-pollution guards, PIN auto-lock 15 min; new brand mark and dark UI, Collect grid with ⋯ menu and
+>   settle dialog, one-row filter bar. Findings C1–C12 in `apps/loan-desk/AUDIT_REPORT.md` §7
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
->   sandbox, so unverified by the agent. The developer reports something broken there, details pending)
+>   sandbox, so unverified by the agent. The developer reported "something is broken" there without details;
+>   not reproduced locally (subpath build serves fine). Needs a screenshot or the error text. Re-run the Pages
+>   workflow after this change)
 
 **Phase:** Steps 1–2 done. Step 3 (loan engine + sync) done for ledger, borrower and loan rows. The core field
 flow of Step 5 is usable in the browser preview: create a borrower and loan, list loans, collect, see the
@@ -69,13 +75,14 @@ passbook, reverse. No native (Step 6) work yet.
   - manifest `allowBackup=false` plus `dataExtractionRules`
   - `network_security_config`, R8
   - `net.zetetic:sqlcipher-android:4.20.0`
-- [x] **Tests**: 236 across 4 Vitest projects (124 of them in acceptance). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
+- [x] **Tests** (2026-12-16): `npm test` 315 in 21 files (loan-desk 79 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps. Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
 
 ## 2. Repository tree and key file map
 
-`apps/loan-desk/`: the standalone Loan Desk. `src/core/*.js` pure modules (money, dates, model, merge,
-integrity, excel, state); `src/app/NN-*.js` app parts concatenated by `build.mjs`; shell.html, sw.js,
-manifest, icons; tests `test/core.test.ts`, `test/excel.test.ts`, `test/build.test.ts`, `test/e2e.cjs`;
+`apps/loan-desk/`: the standalone Loan Desk. `src/core/*.js` pure modules (money, dates (IST), areas,
+model, merge, integrity, excel, state); `src/app/NN-*.js` app parts concatenated by `build.mjs`; shell.html,
+sw.js, manifest, icons; `vendor/` (ExcelJS 4.4.0, Inter woff2); tests `test/core.test.ts`, `test/excel.test.ts`,
+`test/hardening.test.ts`, `test/build.test.ts`, `test/e2e.cjs`;
 `AUDIT_REPORT.md`. `.github/workflows/loan-desk-pages.yml`: manual deploy.
 
 ```
@@ -295,6 +302,11 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
 27. **Loan Desk data is single-device.** No sync: the Excel file or a backup is the way to move or share the book. Two phones collecting on the same loans will diverge.
 28. **Loan Desk "days missed" counts days since the last payment** (Sundays skipped if set), not a schedule. That is the prototype's model, which suits open-ended daily collection.
 29. **Loan Desk `backups/` folder needs Chrome or Edge on a computer.** On Android the 20 rolling pre-write backups live only in the app's IndexedDB (downloadable). A browser cannot do a manual temp-then-rename; the atomic replace is Chrome's swap-file `createWritable` stream.
+31. **Loan Desk area aliases are per device.** They live in settings (and in encrypted backups), not in the
+    workbook, so a second device or a fresh import starts without them until "Merge as …" is pressed again.
+32. **Loan Desk Tamil UI.** The Loan Desk is English only; the `en.json`/`ta.json` parity rule applies to
+    `apps/mobile`, not to this page.
+33. **Loan Desk "something is broken" on Pages** (2026-12-15) is still undiagnosed: no screenshot or error yet.
 30. **Loan Desk "expected today"** is Σ min(usual installment, balance at the start of the day) over active loans, 0 on Sunday when Sundays are skipped. It is an estimate from payment habit, not a contracted schedule (see #28).
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
@@ -403,4 +415,21 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
     a second payment on the same day asks. "Expected today" is the habit-based estimate in debt #30. Is that the
     right number to call a "target"?
 
+
+**Loan Desk upgrade pass (new, 2026-12-16; `apps/loan-desk`, AUDIT_REPORT.md §7)**
+30. **Offline queue vs write-lock.** When the linked file cannot be written, entries are saved locally and
+    counted (`pendingEntries` in `src/core/merge.js`); writing resumes through the normal hash-checked pipeline.
+    Recording locks only if browser storage is blocked too. Is queueing the safer choice for a single-device
+    book, or should a lapsed link block recording?
+31. **Formula escaping** (`formulaSafe` / `fromFormulaSafe` in `src/core/excel.js`). Leading `'` on
+    `= + - @ \t \r` and full-width forms; stripped on import. Any bypass (leading spaces, DDE `|`, other Unicode
+    look-alikes), or a real name that loses its first character on round trip?
+32. **Area aliases** (`src/core/areas.js`). The loose key folds th→t, dh→d, zh→l, ee→i, oo→u, w→v and
+    doubled letters. Could it merge two genuinely different Tamil Nadu villages? Only suggestions are made;
+    nothing merges without a tap.
+33. **PIN.** PBKDF2-SHA256 200k, 16-byte salt, 4–8 digits, 30 s doubling lockout to 15 min, auto-lock 15 min.
+    A 4-digit PIN is brute-forceable offline from the stored hash by anyone holding the unlocked device's
+    storage. Is that acceptable for a desk lock, or should data at rest be encrypted under the PIN?
+34. **Collect UX.** Amount pre-filled with min(usual, balance); Enter records and moves on; settle behind ⋯
+    with a summary. Should the pre-fill be the amount needed to catch up instead, for loans that are behind?
 ---

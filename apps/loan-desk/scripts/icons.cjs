@@ -2,11 +2,13 @@
 // The PNGs are committed; run this only when the icon design changes.
 const { chromium } = require('playwright');
 const path = require('node:path');
-const svg = (pad) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="${pad ? 0 : 112}" fill="#2b4c8c"/>
-  <g transform="translate(256 256) scale(${pad ? 0.72 : 1}) translate(-256 -256)">
-    <path d="M136 150h62l58 156 58-156h62l-92 222h-56z" fill="#ffffff"/>
-    <rect x="150" y="392" width="212" height="18" rx="9" fill="#ffe599"/>
+// The VSM mark (same geometry as MARK in src/app/10-base.js, drawn on a 32-unit grid): two crossing
+// blades on violet. The maskable icon fills the square and shrinks the blades into the safe zone.
+const svg = (pad) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="${pad ? 0 : 7}" fill="#8B5CF6"/>
+  <g transform="translate(16 16) scale(${pad ? 0.7 : 1}) translate(-16 -16)">
+    <path d="M7.5 8h4.6l5.2 16h-4.6z" fill="#fff" fill-opacity=".55"/>
+    <path d="M19.9 8h4.6l-5.2 16h-4.6z" fill="#fff"/>
   </g></svg>`;
 (async () => {
   const b = await chromium.launch();

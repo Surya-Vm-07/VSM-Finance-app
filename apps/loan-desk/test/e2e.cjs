@@ -125,7 +125,7 @@ async function phone(browser) {
     await p.locator('.crow.done', { hasText: 'Test Borrower B' }).waitFor();
     await expectText('₹450');
     // second payment the same day from the drawer asks first
-    await p.locator('.crow', { hasText: 'Test Borrower B' }).getByRole('button', { name: 'Test Borrower B' }).click();
+    await p.locator('.crow', { hasText: 'Test Borrower B' }).getByRole('button', { name: 'Test Borrower B', exact: true }).click();
     await p.locator('#pa').fill('10');
     await drawer.getByRole('button', { name: 'Add payment' }).click();
     await expectText('Already paid on this day', cfm);
@@ -139,6 +139,8 @@ async function phone(browser) {
     await expectText('2 of 2');
     await expectText('active loans paid');
     await p.locator('#chart').waitFor();
+    await p.locator('#chart').evaluate((e) => e.scrollIntoView({ block: 'center' })); // clear of the bottom nav; scrolling hides the tooltip, so settle first
+    await p.waitForTimeout(200);
     await p.locator('#chart g[data-i="29"] rect.hit').hover();
     await p.locator('#tip', { hasText: '₹450' }).waitFor();
     await p.locator('#tip', { hasText: '2 loans paid' }).waitFor();
@@ -307,7 +309,7 @@ async function desktop(browser, xlsxPath) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
   await ctx.addInitScript(FAKE_FSA);
   const p = await ctx.newPage();
-  const { errors, step, toast, nav, expectText, cfm, choose, drawer, addLoan } = harness(p, '[desk] ');
+  const { errors, step, toast, nav, expectText, cfm, choose, drawer, addLoan, closeDrawer } = harness(p, '[desk] ');
   await p.goto(URL_);
   const bytes = [...fs.readFileSync(xlsxPath)];
   await p.evaluate((b) => { window.__xl.bytes = new Uint8Array(b); }, bytes);
@@ -395,6 +397,31 @@ async function desktop(browser, xlsxPath) {
     await toast(/Saved to VSM Finance.xlsx/);
     const book = await readBook();
     if (book['202'].name !== 'Borrower B (app)') throw new Error('app version not written: ' + book['202'].name);
+  });
+
+  await step('Collect ⋯ menu: settle asks first with the balance, then records it; the brand resets to Today', async () => {
+    await addLoan({ no: '206', name: 'Test Borrower S', amount: '1000', area: 'Sholai' });
+    await closeDrawer();
+    await nav('Collect');
+    const row = p.locator('.crow', { hasText: 'Test Borrower S' });
+    if ((await row.locator('input.ci').inputValue()) !== '10') throw new Error('amount not pre-filled with the usual installment');
+    await row.locator('[data-a="cmenu"]').click();
+    await p.locator('#menu').getByRole('menuitem', { name: 'Close / settle loan' }).click();
+    await expectText('Remaining balance to collect', cfm);
+    await choose('Cancel');
+    if (await p.locator('.crow.done', { hasText: 'Test Borrower S' }).count()) throw new Error('cancelled settle recorded a payment');
+    await row.locator('[data-a="cmenu"]').click();
+    await p.locator('#menu').getByRole('menuitem', { name: 'Close / settle loan' }).click();
+    await choose('Settle ₹1,000');
+    await toast(/₹1,000 from Test Borrower S #206 recorded/);
+    await p.locator('#cq').fill('zzz-no-match');
+    await p.locator('#cd').fill(daysAgo(1));
+    await p.locator('#cd').dispatchEvent('change');
+    await p.locator('aside .brand').click();
+    await p.locator('h1', { hasText: 'Today' }).waitFor();
+    await nav('Collect');
+    if ((await p.locator('#cq').inputValue()) !== '') throw new Error('brand did not clear the search');
+    if ((await p.locator('#cd').inputValue()) === daysAgo(1)) throw new Error('brand did not reset the date');
   });
 
   await step('desktop screenshots for review', async () => {

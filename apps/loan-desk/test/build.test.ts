@@ -55,6 +55,18 @@ describe('Loan Desk build', () => {
     expect(files).toEqual(expect.arrayContaining(['./', 'index.html', 'manifest.webmanifest']));
   });
 
+  it('self-hosts Inter (no remote fonts): both woff2 files ship, are cached and are the only font source', () => {
+    const woff = ['inter-latin-wght-normal.woff2', 'inter-latin-ext-wght-normal.woff2'];
+    const sw = readFileSync(join(dir, 'sw.js'), 'utf8');
+    for (const f of woff) {
+      expect(readFileSync(join(dir, f)).subarray(0, 4).toString('latin1'), f).toBe('wOF2');
+      expect(sw).toContain(`"${f}"`);
+      expect(html).toContain(`url(${f})`);
+    }
+    expect(html).toMatch(/font-src 'self'[;"]/);
+    expect(html).not.toMatch(/fonts\.googleapis|fonts\.gstatic|@import/);
+  });
+
   it('has an installable manifest with 192 px, 512 px and maskable icons', () => {
     const m = JSON.parse(readFileSync(join(dir, 'manifest.webmanifest'), 'utf8')) as {
       display: string; start_url: string; icons: { src: string; sizes: string; purpose: string }[];

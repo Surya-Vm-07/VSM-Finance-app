@@ -208,11 +208,7 @@ function restore() {
   i.click();
 }
 /** CSV cell: quoted, and text that Excel would run as a formula is neutralised. */
-const csvCell = (v) => {
-  let t = String(v ?? '');
-  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
-  return `"${t.replace(/"/g, '""')}"`;
-};
+const csvCell = (v) => `"${formulaSafe(v).replace(/"/g, '""')}"`;
 function loansCsv() {
   const rows = items().map(({ l, c }) => [l.no, l.name, l.work, l.native, l.phone, l.address, l.notes, l.start, toRupeeText(l.principal), toRupeeText(c.paid), toRupeeText(c.out), c.last || ''].map(csvCell).join(','));
   dlBuf('﻿' + ['No,Name,Work,Native,Mobile,Address,Notes,Date,Amount,Paid,Balance,Last payment', ...rows].join('\r\n'), `loans-${today()}.csv`, 'text/csv;charset=utf-8');
@@ -225,6 +221,7 @@ async function auditCsv() {
 }
 function applyTheme() {
   const t = S.settings.theme;
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = ['light', 'dark', 'auto'].includes(t) ? t : 'dark';
+  const m = document.querySelector('meta[name=theme-color]');
+  if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0A0A0C';
 }

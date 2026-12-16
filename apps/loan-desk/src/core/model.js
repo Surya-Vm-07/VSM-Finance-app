@@ -15,6 +15,7 @@ export const MODE_LABEL = { CASH: 'Cash', UPI: 'UPI', BANK: 'Bank', '': '—' };
 export const FIELDS = ['no', 'name', 'work', 'native', 'address', 'phone', 'notes', 'principal', 'start'];
 export const LIMITS = { loans: 5000, paysPerLoan: 20000 };
 
+// eslint-disable-next-line no-control-regex -- control and bidi-override characters are removed on purpose
 const BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F‪-‮⁦-⁩‎‏؜]/g;
 /** One line of untrusted text: control and bidi characters removed, spaces collapsed. */
 export const cleanLine = (v, n = 200) => String(v ?? '').replace(BAD, '').replace(/\s+/g, ' ').trim().slice(0, n);

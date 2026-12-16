@@ -69,7 +69,7 @@ function detail(id) {
     )
     .join('');
   openDlg(`<div class="drawer-h"><h2>${esc(l.name)} <span class="mut" style="font-weight:500;font-size:15px">#${esc(l.no)}</span></h2>${status(c)}<button class="ic g sp" data-a="close" aria-label="Close" title="Close">${ic('x')}</button></div>
-  <p class="mut small" style="margin:2px 0 0">${esc([l.work, l.native, l.address].filter(Boolean).join(' · '))}${l.phone ? ` · <a href="tel:+${waNum(l.phone)}" style="color:inherit">${esc(l.phone)}</a>` : ' · no phone number'} · started ${fmtDMY(l.start)}</p>
+  <p class="mut small" style="margin:2px 0 0">${esc([l.work, area(l), l.address].filter(Boolean).join(' · '))}${l.phone ? ` · <a href="tel:+${waNum(l.phone)}" style="color:inherit">${esc(l.phone)}</a>` : ' · no phone number'} · started ${fmtDMY(l.start)}</p>
   <div class="mini"><div><span class="lbl">Loan</span><b class="num">${money(l.principal)}</b></div><div><span class="lbl">Paid (${c.count})</span><b class="num">${money(c.paid)}</b></div><div><span class="lbl">Balance</span><b class="num">${money(c.out)}</b></div><div><span class="lbl">Usual payment</span><b class="num">${money(c.usual)}</b></div></div>
   <div class="bar" style="margin-bottom:8px"><i style="width:${pct}%"></i></div>${etaLine(c)}
   ${multi ? `<div class="banner" style="margin:0 0 10px">${ic('alert')}<span>${multi.ids.length} active loans: ${others.map((x) => `<button class="lnk" data-a="open" data-id="${esc(x.id)}">#${esc(x.no)}</button> (${money(calc(x, O()).out)})`).join(', ')}. Combined balance <b class="num">${money(multi.out)}</b>.</span></div>` : ''}
@@ -85,8 +85,17 @@ async function drawerPay(id, kind) {
   if (!l) return;
   const c = calc(l, O());
   const d = $('#pd').value;
-  const a = kind === 'emi' ? c.usual : kind === 'close' ? c.out : toPaise($('#pa').value);
-  if (!a) return toast('Enter an amount above zero.');
+  if (kind === 'close') {
+    await askSettle(id, d);
+    if (OPEN === id) detail(id);
+    return;
+  }
+  let a = c.usual;
+  if (kind !== 'emi') {
+    const pa = parseAmount($('#pa').value);
+    if (!pa.ok) return toast(pa.msg);
+    a = pa.paise;
+  }
   const m = $('#pm').value;
   const p = await recordPayment(l, d, a, m, $('#pn').value);
   if (p && OPEN === id) detail(id);

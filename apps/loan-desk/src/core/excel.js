@@ -15,6 +15,48 @@ import { isDate, toISODate } from './dates.js';
 import { cleanLine, cleanPhone, cleanText, livePairs } from './model.js';
 
 export const MAX_SHEETS = 3000;
+
+/*
+ * Formula injection: text that starts with = + - @ (or their full-width forms), a tab or a
+ * carriage return can be run as a formula by Excel, Sheets or LibreOffice when the cell is
+ * edited or the file is saved as CSV. Such text is written with a leading apostrophe, and the
+ * apostrophe is removed again when the app reads it back, so names round-trip unchanged.
+ */
+const FORMULA_LEAD = /^[=+\-@\t\r\uFF1D\uFF0B\uFF0D\uFF20]/;
+export const formulaSafe = (v) => {
+  const t = String(v ?? '');
+  return FORMULA_LEAD.test(t) ? `'${t}` : t;
+};
+export const fromFormulaSafe = (v) => (typeof v === 'string' && v.startsWith("'") && FORMULA_LEAD.test(v.slice(1)) ? v.slice(1) : v);
+const xlText = (v) => (v ? formulaSafe(v) : null);
+
+/*
+ * File checks before ExcelJS sees any bytes: an .xlsx is a ZIP (starts with "PK\x03\x04").
+ * Old .xls, macro books, CSV, renamed files and oversized files are refused with a reason.
+ */
+export const MAX_XLSX = 20e6;
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const OK_MIME = new Set(['', XLSX_MIME, 'application/octet-stream', 'application/zip', 'application/x-zip-compressed']);
+/** {name, size, type} of a picked file → '' if acceptable, else the reason. */
+export function checkXlsxFile(f) {
+  const name = String((f && f.name) || '');
+  const ext = (/\.([a-z0-9]{1,6})$/i.exec(name) || ['', ''])[1].toLowerCase();
+  const type = String((f && f.type) || '').toLowerCase();
+  if (ext === 'xls') return 'This is an old .xls file. Open it in Excel and save it as .xlsx first.';
+  if (ext === 'xlsm' || ext === 'xlsb') return 'Macro and binary workbooks are not accepted. Save it as a plain .xlsx workbook.';
+  if (ext === 'csv') return 'This is a CSV file. Use the .xlsx workbook with one sheet per loan.';
+  if (ext !== 'xlsx' && type !== XLSX_MIME) return 'Choose an Excel workbook (.xlsx).';
+  if (!OK_MIME.has(type)) return 'This file does not look like an Excel workbook.';
+  const size = Number(f && f.size);
+  if (!(size > 0)) return 'The file is empty.';
+  if (size > MAX_XLSX) return 'The file is larger than 20 MB.';
+  return '';
+}
+/** First bytes of the file → '' if it is a ZIP container (as every .xlsx is), else the reason. */
+export function checkXlsxBytes(buf) {
+  const u = new Uint8Array(buf instanceof ArrayBuffer ? buf : buf.buffer || buf, 0, Math.min(4, buf.byteLength || 0));
+  return u.length === 4 && u[0] === 0x50 && u[1] === 0x4b && u[2] === 0x03 && u[3] === 0x04 ? '' : 'The file is damaged or is not a real .xlsx workbook.';
+}
 const MAX_ROWS = 100000;
 const TOTAL = /^SUM\(C5:C(\d+)\)$/i;
 
@@ -32,7 +74,7 @@ export function cellValue(c) {
 }
 
 const headers = (ws) => {
-  const h = {};
+  const h = Object.create(null); // header text is untrusted: no prototype to pollute
   for (let c = 1; c <= 15; c++) {
     const v = cellValue(ws.getCell(1, c));
     if (v != null && v !== '') h[String(v).trim().toLowerCase()] = c;
@@ -79,7 +121,7 @@ export function parseWorkbook(wb) {
       return;
     }
     const g = (k) => (h[k] ? cellValue(ws.getCell(2, h[k])) : null);
-    const T = (v) => (v == null ? '' : isDate(v) ? toISODate(v) : String(v).trim());
+    const T = (v) => (v == null ? '' : isDate(v) ? toISODate(v) : String(fromFormulaSafe(String(v).trim())).trim());
     let ph = g('mobile') ?? g('phone') ?? g('whatsapp');
     ph = typeof ph === 'number' ? String(Math.round(ph)) : T(ph);
     const amt = cellPaise(g('amount'));
@@ -189,18 +231,18 @@ export function writeLoan(wb, l) {
   const set = (c, v) => {
     ws.getCell(2, c).value = v;
   };
-  set(hc.no || 1, /^\d{1,15}$/.test(l.no) ? Number(l.no) : l.no);
-  set(hc.name || 2, l.name);
-  set(hc.work || 3, l.work || null);
-  set(hc.native || 4, l.native || null);
+  set(hc.no || 1, /^\d{1,15}$/.test(l.no) ? Number(l.no) : formulaSafe(l.no));
+  set(hc.name || 2, formulaSafe(l.name));
+  set(hc.work || 3, xlText(l.work));
+  set(hc.native || 4, xlText(l.native));
   const amountCol = hc.amount || 5;
   set(amountCol, toRupeeNumber(l.principal));
   const dc = ws.getCell(2, hc.date || 6);
   dc.value = utc(l.start);
   if (dc.numFmt !== 'dd/mm/yyyy') restyle(dc, { numFmt: 'dd/mm/yyyy' });
-  ws.getCell(2, col('mobile', 7, 'Mobile')).value = l.phone ? (/^\d{8,15}$/.test(l.phone) ? Number(l.phone) : l.phone) : null;
-  ws.getCell(2, col('address', 8, 'Address')).value = l.address || null;
-  ws.getCell(2, col('notes', 9, 'Notes')).value = l.notes || null;
+  ws.getCell(2, col('mobile', 7, 'Mobile')).value = l.phone ? (/^\d{8,15}$/.test(l.phone) ? Number(l.phone) : formulaSafe(l.phone)) : null;
+  ws.getCell(2, col('address', 8, 'Address')).value = xlText(l.address);
+  ws.getCell(2, col('notes', 9, 'Notes')).value = xlText(l.notes);
 
   const pairs = livePairs(l);
   const n = pairs.length;

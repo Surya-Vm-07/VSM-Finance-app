@@ -35,7 +35,9 @@ function waOpen(l, msg, kind) {
 }
 function fill(l, c) {
   const m = { name: l.name, no: l.no, biz: S.settings.biz, bal: money(c.out), emi: money(c.usual), last: c.last ? fmtDMY(c.last) : 'not yet', total: money(l.principal), paid: money(c.paid) };
-  return S.settings.tpl.replace(/\{(\w+)\}/g, (a, k) => (k in m ? m[k] : a));
+  // A loan never paid: the stock wording "last payment was on {last}" would read "was on not yet".
+  const tpl = c.last ? S.settings.tpl : S.settings.tpl.replace(/last payment was on \{last\}/g, 'no payment has been made yet');
+  return tpl.replace(/\{(\w+)\}/g, (a, k) => (Object.prototype.hasOwnProperty.call(m, k) ? m[k] : a));
 }
 function stmt(l) {
   const c = calc(l, O());

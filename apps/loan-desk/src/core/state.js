@@ -3,12 +3,14 @@
  * v2 (rupee floats, [date, amount] payments) is migrated to v3 (paise, payment records).
  */
 import { cleanBase, cleanLine, cleanLoan, cleanText, sortLoans, LIMITS } from './model.js';
+import { cleanAliases } from './areas.js';
 
 export const TPL_EN =
   'Hello {name}, this is a reminder from {biz}. Your loan balance is {bal} and your last payment was on {last}. Please pay {emi} today. Thank you.';
 export const TPL_TA =
   'வணக்கம் {name}, {biz} சார்பாக நினைவூட்டல். உங்கள் கடன் நிலுவை {bal}. கடைசியாக {last} அன்று செலுத்தியுள்ளீர்கள். தயவுசெய்து இன்று {emi} செலுத்தவும். நன்றி.';
-export const DEFAULTS = { biz: 'VSM Finance', cc: '91', gap: 3, skipSun: true, tpl: TPL_EN, theme: 'auto', lockMin: 5, mode: 'CASH' };
+export const DEFAULTS = { biz: 'VSM Finance', cc: '91', gap: 3, skipSun: true, tpl: TPL_EN, theme: 'dark', lockMin: 15, mode: 'CASH' };
+export const LOCK_CHOICES = [0, 1, 5, 15, 30];
 
 const num = (v, lo, hi, def) => {
   const n = Number(v);
@@ -17,14 +19,19 @@ const num = (v, lo, hi, def) => {
 
 export function cleanSettings(st) {
   const s = st && typeof st === 'object' ? st : {};
+  // ui 2 (the dark redesign): earlier saved defaults move to the new defaults once.
+  const first = s.ui !== 2;
   return {
+    ui: 2,
     biz: cleanLine(s.biz, 60) || DEFAULTS.biz,
     cc: String(s.cc || '').replace(/\D/g, '').slice(0, 4) || '91',
     gap: Math.min(60, Math.max(1, parseInt(s.gap, 10) || 3)),
     skipSun: s.skipSun !== false,
     tpl: cleanText(s.tpl, 1000) || TPL_EN,
-    theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto',
-    lockMin: [0, 1, 5, 15].includes(Number(s.lockMin)) ? Number(s.lockMin) : 5,
+    theme: first && (s.theme === 'auto' || s.theme === undefined) ? 'dark' : ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : DEFAULTS.theme,
+    lockMin: first && (Number(s.lockMin) === 5 || s.lockMin === undefined) ? 15 : LOCK_CHOICES.includes(Number(s.lockMin)) ? Number(s.lockMin) : DEFAULTS.lockMin,
+    areas: cleanAliases(s.areas),
+    pinAsk: s.pinAsk !== false,
     mode: ['CASH', 'UPI', 'BANK'].includes(s.mode) ? s.mode : 'CASH',
   };
 }

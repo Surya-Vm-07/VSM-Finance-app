@@ -20,7 +20,7 @@ const out = join(here, 'dist');
 const sha = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
 
 /** Core modules in dependency order. Each is plain ESM, unit-tested on its own in Node. */
-export const CORE = ['money', 'dates', 'model', 'merge', 'integrity', 'excel', 'state'];
+export const CORE = ['money', 'dates', 'areas', 'model', 'merge', 'integrity', 'excel', 'state'];
 
 const IMPORT = /^import\s*\{([^}]*)\}\s*from\s*'(\.{1,2}\/[^']+)';?[ \t]*$/gm;
 const EXPORTED = /^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)/gm;
@@ -62,10 +62,13 @@ export function build() {
     .replace('<!--SCRIPTS-->', () => `<script>${excel}</script>\n<script>${app}</script>`);
 
   const icons = ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
-  const files = ['./', 'index.html', 'manifest.webmanifest', ...icons];
+  // Inter 4 (SIL OFL 1.1, vendor/fonts/Inter-OFL.txt), self-hosted: the CSP allows no remote fonts.
+  const fonts = ['inter-latin-wght-normal.woff2', 'inter-latin-ext-wght-normal.woff2'];
+  const files = ['./', 'index.html', 'manifest.webmanifest', ...icons, ...fonts];
   const version = createHash('sha256')
     .update(html)
     .update(readFileSync(src('manifest.webmanifest')))
+    .update(fonts.map((f) => readFileSync(join(here, 'vendor', 'fonts', f)).length).join(','))
     .digest('hex')
     .slice(0, 12);
   const sw = readFileSync(src('sw.js'), 'utf8')
@@ -78,6 +81,7 @@ export function build() {
   writeFileSync(join(out, 'sw.js'), sw);
   copyFileSync(src('manifest.webmanifest'), join(out, 'manifest.webmanifest'));
   for (const i of icons) copyFileSync(join(here, 'icons', i), join(out, i));
+  for (const f of fonts) copyFileSync(join(here, 'vendor', 'fonts', f), join(out, f));
   // GitHub Pages: serve files as-is (no Jekyll processing).
   writeFileSync(join(out, '.nojekyll'), '');
   return { dir: out, version, bytes: Buffer.byteLength(html) };

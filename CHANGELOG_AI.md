@@ -5,6 +5,40 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-16 · Claude Code · Loan Desk upgrade: IST, offline queue, formula safety, brand and Collect redesign
+
+**Asked:** continue upgrading the Loan Desk: a clickable brand mark and uniform icons; a "slice"-style dark
+design with a strict Collect grid, a ⋯ menu and a settle dialog instead of per-row remark inputs and a Close
+button; a one-row filter bar; IST dates; area normalisation; a safe disconnected-Excel mode; double-submit and
+strict-amount guards; formula-injection escaping; PIN auto-lock at 15 min; XSS, WhatsApp, prototype-pollution
+and file-validation audits; tests, lint, build and a visual check of all five views.
+
+**Done** (`apps/loan-desk`; findings C1–C12 in AUDIT_REPORT.md §7)
+- Core: `istISO`/`istClock` (Asia/Kolkata) replace device-local dates; `parseAmount`; new `areas.js` (clean,
+  loose key, aliases, counts, variants); `pendingEntries`; `formulaSafe`/`fromFormulaSafe` on every text cell
+  and CSV field; `checkXlsxFile` + `checkXlsxBytes` before parsing; null-prototype headers; settings `ui:2`
+  migration (dark theme, lock 15 min, alias map).
+- App: offline queue (header chip, banner, Collect strip "N pending sync", Reconnect & sync); per-loan in-flight
+  lock and exact-repeat guard; Collect grid with pre-filled amount, Collect button and ⋯ menu (remark, custom
+  amount, settle with summary, ledger); Area dropdown with counts and search; brand button resets to Today;
+  Area names panel ("Merge as …", Undo); open menus survive background re-renders; reminder wording for
+  never-paid loans; Mode column hidden on phones in Recent payments.
+- Design: geometric VSM mark (also the PWA icons), Lucide icons at 1.75 px, obsidian dark theme by default,
+  Inter self-hosted (OFL, `font-src 'self'`), tabular figures, emerald only for money collected.
+- Kept on purpose: PBKDF2-SHA256 200k for the PIN (stronger than the single salted SHA-256 the brief named);
+  Lucide paths inline because the page has no React (`lucide-react` does not apply).
+
+**Verified:** `npm run typecheck` clean; `npm test` 315/315 (loan-desk 79: hardening 48 new, build 7);
+`npm run test:acceptance` 124/124; e2e 24/24 (phone 16, desktop 8 incl. the ⋯ settle flow and brand reset),
+green on three consecutive runs; one-off ESLint 9 `recommended` over `src/core` and the bundled app script
+clean; screenshots of all five views on desktop and Pixel 7 with fake data, device time zone set to
+Los Angeles (IST date shown correctly), no console errors.
+
+**Open:** the developer's "something is broken" report on the Pages site is still undiagnosed (no details);
+area aliases are per device (debt #31); Phases 4–5 of the 2026-12-11 brief were never received.
+
+---
+
 ## 2026-12-11 · Claude Code · Loan Desk: financial integrity, Excel safety, Home and Collect (brief Phases 1–3)
 
 **Asked:** a production-grade brief in five phases (audit; financial integrity and Excel safety; Home, Needs

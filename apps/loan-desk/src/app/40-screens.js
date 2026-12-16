@@ -1,15 +1,28 @@
 /* ---------- screens ---------- */
 let TAB = 'home';
-const U = { day: today(), aq: '', aarea: '', asort: 'overdue', lq: '', lf: 'active', lsort: 'no', cd: today(), cq: '', carea: '', mode: S.settings.mode };
+const blankFilters = () => ({ day: today(), aq: '', aarea: '', asort: 'overdue', lq: '', lf: 'active', lsort: 'no', cd: today(), cq: '', carea: '' });
+const U = { ...blankFilters(), mode: S.settings.mode };
 const TABS = [['home', 'Home', 'home'], ['collect', 'Collect', 'collect'], ['loans', 'Loans', 'loans'], ['remind', 'Remind', 'remind'], ['excel', 'Excel', 'excel']];
-const TITLES = { home: 'Home', collect: 'Collect payments', loans: 'Loans', remind: 'Reminders', excel: 'Excel & settings' };
-const area = (l) => l.native || '';
-const SEV_LABEL = { none: 'On track', low: 'Behind', mid: 'Overdue', high: 'Long overdue' };
+const TITLES = { home: 'Today', collect: 'Collect payments', loans: 'Loans', remind: 'Reminders', excel: 'Excel & settings' };
+/** A loan's area as grouped and shown: cleaned, with the user's confirmed aliases applied. */
+let AREA_CANON = null;
+/** Most common spelling for each area key ("sholai" and "Sholai " both show as "Sholai"). */
+const canonAreas = () => AREA_CANON || (AREA_CANON = new Map(areaCounts(S.loans.map((l) => l.native), S.settings.areas).map((c) => [areaKey(c.name), c.name])));
+const area = (l) => {
+  const n = areaName(l.native, S.settings.areas);
+  return canonAreas().get(areaKey(n)) || n;
+};
+const sameArea = (l, name) => areaKey(area(l)) === areaKey(name);
 
 function render() {
   if (locked) return showLock();
   hideLock();
+  // A background re-render (an Excel sync landing, a timer) must not shut a menu the user just opened:
+  // remember which button owned it and reopen it on the new button, if that row still offers the same menu.
+  const keep = !MENU.hidden && menuFor ? { ...menuFor.dataset, q: ($('#msq') || {}).value || '' } : null;
+  closeMenu();
   ITEMS = null;
+  AREA_CANON = null;
   const a = document.activeElement;
   const fid = a && a.id && $('#m').contains(a) ? a.id : '';
   let sel = null;
@@ -18,10 +31,12 @@ function render() {
   } catch {
     sel = null;
   }
+  const brand = (cls) => `<button class="brand${cls}" data-a="home" aria-label="${esc(S.settings.biz)}: go to Today">${MARK}<span>${esc(S.settings.biz)}<small>Loan Desk</small></span></button>`;
   $('#nav').innerHTML =
-    `<div class="brand"><span class="logo">V</span><span>${esc(S.settings.biz)}<small>Loan Desk</small></span></div>` +
-    TABS.map(([k, t, i]) => `<button class="${TAB === k ? 'on' : ''}" data-a="tab" data-t="${k}" ${TAB === k ? 'aria-current="page"' : ''}>${ic(i)}${t}</button>`).join('');
-  $('#m').innerHTML = `<div class="top"><h1>${TITLES[TAB]}</h1><span class="sp">${xlChip()}</span></div>${banners()}${{ home, collect, loans, remind, excel }[TAB]()}`;
+    brand('') +
+    `<nav>${TABS.map(([k, t, i]) => `<button class="${TAB === k ? 'on' : ''}" data-a="tab" data-t="${k}" ${TAB === k ? 'aria-current="page"' : ''}>${ic(i)}${t}</button>`).join('')}</nav>` +
+    `<div class="foot">Data stays on this device · IST</div>`;
+  $('#m').innerHTML = `<div class="top">${brand(' mbrand')}<h1>${TITLES[TAB]}</h1><span class="sp row">${xlChip()}</span></div>${banners()}${{ home, collect, loans, remind, excel }[TAB]()}`;
   if (fid) {
     const n = document.getElementById(fid);
     if (n) {
@@ -34,21 +49,39 @@ function render() {
     }
   }
   if (TAB === 'excel') paintExcelTab();
+  if (keep) reopenMenu(keep);
+}
+function reopenMenu(k) {
+  const sel = ['a', 'id', 'kind', 'k'].filter((f) => k[f] !== undefined).map((f) => `[data-${f}="${CSS.escape(k[f])}"]`).join('');
+  const b = $('#m').querySelector(sel);
+  if (!b || !A[k.a]) return;
+  A[k.a](b.dataset, b);
+  const q = $('#msq');
+  if (q && k.q) {
+    q.value = k.q;
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+  }
 }
 function refresh() {
   render();
 }
 
 function xlChip() {
-  if (!S.xl) return `<span class="chip" data-a="tab" data-t="excel"><i></i>Excel not linked</span>`;
-  if (REVIEW) return `<span class="chip warn" data-a="review"><i></i>Excel needs a decision</span>`;
-  if (H && !perm.r) return `<span class="chip warn" data-a="reconnect"><i></i>Tap to reconnect Excel</span>`;
-  const p = pendingCount();
-  return `<span class="chip ${xlErr ? 'warn' : 'live'}" data-a="tab" data-t="excel"><i></i>${esc(S.xl.name)}${p ? ` · ${p} to save` : ' · synced'}</span>`;
+  if (!S.xl) return `<button class="chip" data-a="tab" data-t="excel"><i></i>Excel not linked</button>`;
+  if (REVIEW) return `<button class="chip warn" data-a="review"><i></i>Excel needs a decision</button>`;
+  const q = pendingEntries(S);
+  if (xlOffline()) return `<button class="chip warn queue" data-a="syncxl" title="Reconnect and write the queued entries to Excel"><i></i>Excel disconnected${q ? ` · ${q} pending sync` : ''}</button>`;
+  return `<button class="chip ${xlErr ? 'warn' : 'live'}" data-a="tab" data-t="excel"><i></i>${esc(S.xl.name)}${q ? ` · ${q} to save` : ' · synced'}</button>`;
 }
 function banners() {
   let h = '';
-  if (!storeOk) h += `<div class="banner crim">${ic('alert')}Browser storage is blocked in this mode. Changes last only until you close the page. Download a backup from the Excel tab.</div>`;
+  const w = canWrite();
+  if (!w.ok) h += `<div class="banner crim">${ic('lock')}<span><b>Recording is locked.</b> ${esc(w.why)}</span>${S.xl && FSA ? '<span class="sp"><button class="s p" data-a="syncxl">Reconnect Excel</button></span>' : ''}</div>`;
+  else if (!storeOk) h += `<div class="banner crim">${ic('alert')}<span>Browser storage is blocked in this mode. Entries are written straight to the linked Excel file only.</span></div>`;
+  if (xlOffline() && w.ok) {
+    const q = pendingEntries(S);
+    h += `<div class="banner amb">${ic('sync')}<span><b>Offline queue.</b> Excel is disconnected, so new entries are saved on this device and queued${q ? `: <b>${q} pending sync</b>` : ''}. Nothing is lost.</span><span class="sp"><button class="s p" data-a="syncxl">${ic('sync')}Reconnect &amp; sync to Excel</button></span></div>`;
+  }
   if (REVIEW) h += `<div class="banner amb">${ic('alert')}<span>Excel changed in a way that needs your decision. Saving to Excel is paused until you choose.</span><span class="sp"><button class="s p" data-a="review">Review changes</button></span></div>`;
   if (INTEG.errors) h += `<div class="banner crim">${ic('alert')}<span><b>Data check:</b> ${INTEG.errors} error${INTEG.errors > 1 ? 's' : ''}. ${esc(INTEG.issues.find((i) => i.level === 'error').msg)}</span><span class="sp"><button class="s" data-a="integ">Show all</button></span></div>`;
   else if (INTEG.warnings && !integSeen && (TAB === 'home' || TAB === 'excel'))
@@ -67,8 +100,12 @@ function bkNudge() {
   if (n !== null && n < 7) return '';
   return `<div class="banner amb">${ic('alert')}<span><b>${n === null ? 'No backup yet.' : `Last backup ${n} days ago.`}</b> If this phone is lost or the app is cleared, your loans go with it.</span><span class="sp"><button class="s p" data-a="sharexl">Share Excel</button><button class="s" data-a="bkenc">Encrypted backup</button></span></div>`;
 }
+function pinNudge() {
+  if (S.sec || !S.settings.pinAsk || !subtle) return '';
+  return `<div class="banner acc">${ic('lock')}<span><b>Protect this desk with a PIN.</b> Anyone at this computer or phone can see and change loans. With a PIN it locks after ${S.settings.lockMin || 15} minutes idle.</span><span class="sp"><button class="s p" data-a="pinset">Set PIN</button><button class="s g" data-a="pinlater">Not now</button></span></div>`;
+}
 function home() {
-  if (!S.loans.length) return welcome();
+  if (!S.loans.length) return pinNudge() + welcome();
   const t = today();
   const d = U.day;
   const st = dayStats(S.loans, d, O());
@@ -87,7 +124,7 @@ function home() {
   const yd = addDays(t, -1);
   const sunday = S.settings.skipSun && weekday(d) === 0;
   const rec = S.loans.flatMap((l) => livePays(l).map((p) => ({ l, p }))).sort((x, y) => (y.p.d === x.p.d ? y.p.at - x.p.at : y.p.d < x.p.d ? -1 : 1)).slice(0, 8);
-  return `${bkNudge()}<div class="hero">
+  return `${pinNudge()}${bkNudge()}<div class="hero">
   <section class="card" aria-label="Collections for the day">
    <div class="row" style="margin-bottom:12px"><div class="seg" role="group" aria-label="Day"><button class="${d === t ? 'on' : ''}" data-a="day" data-d="${t}">Today</button><button class="${d === yd ? 'on' : ''}" data-a="day" data-d="${yd}">Yesterday</button><label class="${d !== t && d !== yd ? 'on' : ''}">${ic('cal')}<input type="date" id="hday" value="${d}" max="${t}" aria-label="Pick a date"></label></div><span class="mut small sp">${DAYS[weekday(d)]}, ${fmtLong(d)}</span></div>
    <div class="lbl">Collected${d === t ? ' today' : ''}</div>
@@ -97,10 +134,10 @@ function home() {
    <div class="row"><button class="p" data-a="tab" data-t="collect">Collect payments</button><button data-a="summary">${ic('wa')}Send summary</button></div>
   </section>
   <section class="card" aria-label="Collections, last 30 days"><div class="card-h"><h2>Last 30 days</h2></div>${chart()}</section></div>
-  <div class="kpis"><div class="kpi"><span class="lbl">Total lent</span><b class="num">${money(lent)}</b></div><div class="kpi"><span class="lbl">Collected to date</span><b class="num">${money(paid)}</b></div><div class="kpi"><span class="lbl">Outstanding</span><b class="num">${money(out)}</b></div><div class="kpi"><span class="lbl">This month</span><b class="num">${money(mo)}</b></div><div class="kpi"><span class="lbl">Active / closed</span><b class="num">${act.length} / ${I.length - act.length}</b></div><div class="kpi"><span class="lbl">Need attention</span><b class="num">${due}</b></div></div>
+  <div class="kpis"><div class="kpi"><span class="lbl">Total lent</span><b class="num">${money(lent)}</b></div><div class="kpi"><span class="lbl">Collected to date</span><b class="num ok">${money(paid)}</b></div><div class="kpi"><span class="lbl">Outstanding</span><b class="num">${money(out)}</b></div><div class="kpi"><span class="lbl">This month</span><b class="num">${money(mo)}</b></div><div class="kpi"><span class="lbl">Active / closed</span><b class="num">${act.length} / ${I.length - act.length}</b></div><div class="kpi"><span class="lbl">Need attention</span><b class="num">${due}</b></div></div>
   ${attention()}
-  <section class="card"><div class="card-h"><h2>Recent payments</h2></div><div class="tw"><table><thead><tr><th>Date</th><th>Borrower</th><th>Mode</th><th class="r">Amount</th></tr></thead><tbody>${
-    rec.map((r) => `<tr><td>${fmtShort(r.p.d)}</td><td><button class="lnk" data-a="open" data-id="${esc(r.l.id)}">${esc(r.l.name)}</button> <span class="mut">#${esc(r.l.no)}</span></td><td class="mut">${MODE_LABEL[r.p.m]}</td><td class="r num">${money(r.p.a)}</td></tr>`).join('') ||
+  <section class="card"><div class="card-h"><h2>Recent payments</h2></div><div class="tw"><table><thead><tr><th>Date</th><th>Borrower</th><th class="hs">Mode</th><th class="r">Amount</th></tr></thead><tbody>${
+    rec.map((r) => `<tr><td>${fmtShort(r.p.d)}</td><td><button class="lnk" data-a="open" data-id="${esc(r.l.id)}">${esc(r.l.name)}</button> <span class="mut">#${esc(r.l.no)}</span></td><td class="mut hs">${MODE_LABEL[r.p.m] || '—'}</td><td class="r num ok">${money(r.p.a)}</td></tr>`).join('') ||
     '<tr><td colspan="4" class="mut">No payments yet.</td></tr>'
   }</tbody></table></div></section>`;
 }
@@ -155,16 +192,25 @@ const SORTS = {
   area: (a, b) => area(a.l).localeCompare(area(b.l)) || b.c.missed - a.c.missed,
   last: (a, b) => (a.c.last || '').localeCompare(b.c.last || '') || b.c.missed - a.c.missed,
 };
-function areaChips(list, cur, act) {
-  const m = new Map();
-  for (const x of list) m.set(area(x.l), (m.get(area(x.l)) || 0) + 1);
-  if (m.size < 2) return '';
-  const keys = [...m.keys()].sort((a, b) => (a && b ? a.localeCompare(b) : a ? -1 : 1));
-  return `<div class="chips" role="group" aria-label="Area"><button class="fchip ${cur === '' ? 'on' : ''}" data-a="${act}" data-v="">All <span class="n">${list.length}</span></button>${keys
-    .map((k) => `<button class="fchip ${cur === k && cur !== '' ? 'on' : ''}" data-a="${act}" data-v="${esc(k)}">${esc(k || 'No area')} <span class="n">${m.get(k)}</span></button>`)
-    .join('')}</div>`;
+/* Area / route picker: one button that opens a searchable list with counts. */
+const AREAS = {};
+function areaDD(key, list, cur) {
+  const counts = areaCounts(list.map((x) => x.l.native), S.settings.areas);
+  AREAS[key] = { counts, total: list.length };
+  if (counts.length < 2 && !cur) return '';
+  const n = cur ? (counts.find((c) => areaKey(c.name) === areaKey(cur)) || { count: 0 }).count : list.length;
+  return `<button class="dd${cur ? ' set' : ''}" id="dd_${key}" data-a="areamenu" data-k="${key}" aria-haspopup="listbox" aria-expanded="false" aria-label="Area or route: ${cur ? esc(cur) : 'all areas'}">${ic('pin')}<span>${cur ? esc(cur) : 'All areas'}</span><span class="n">${n}</span>${ic('chev')}</button>`;
 }
-const matches = (l, q) => !q || [l.name, l.no, `#${l.no}`, l.native, l.work].join(' ').toLowerCase().includes(q);
+function areaMenuHtml(key) {
+  const A = AREAS[key];
+  if (!A) return '';
+  const cur = key === 'collect' ? U.carea : U.aarea;
+  const item = (v, label, n) => `<button role="option" data-a="setarea" data-k="${key}" data-v="${esc(v)}" class="${areaKey(cur) === areaKey(v) ? 'on' : ''}" aria-selected="${areaKey(cur) === areaKey(v)}" data-f="${esc(label.toLowerCase())}">${areaKey(cur) === areaKey(v) ? ic('check') : ic('pin')}<span>${esc(label)}</span><span class="n">${n}</span></button>`;
+  return `<input class="msearch" id="msq" type="search" placeholder="Search areas" aria-label="Search areas" autocomplete="off"><div class="mlist" role="listbox" aria-label="Areas">${item('', 'All areas', A.total)}${A.counts.map((c) => item(c.name || '\u0000', c.name || 'No area', c.count)).join('')}</div>`;
+}
+const matches = (l, q) => !q || [l.name, l.no, `#${l.no}`, l.native, area(l), l.work].join(' ').toLowerCase().includes(q);
+/** Area filter: '' = all, '\u0000' = loans with no area. */
+const inArea = (l, cur) => cur === '' || (cur === '\u0000' ? !area(l) : sameArea(l, cur));
 function multiBadge(l, multi) {
   const g = multi.get(l.id);
   return g ? `<button class="badge" data-a="multi" data-id="${esc(l.id)}" title="${g.ids.length} active loans, combined balance ${money(g.out)}">${g.ids.length} active loans</button>` : '';
@@ -173,12 +219,12 @@ function attention() {
   const all = items().filter((x) => x.c.due);
   const multi = multiLoans(items());
   const q = U.aq.trim().toLowerCase();
-  const list = all.filter((x) => (U.aarea === '' || area(x.l) === U.aarea) && matches(x.l, q)).sort(SORTS[U.asort]);
+  const list = all.filter((x) => inArea(x.l, U.aarea) && matches(x.l, q)).sort(SORTS[U.asort]);
   const opt = (v, t) => `<option value="${v}" ${U.asort === v ? 'selected' : ''}>${t}</option>`;
   return `<section class="card"><div class="card-h"><h2>Needs attention</h2><span class="pill">${all.length}</span><span class="mut small">${S.settings.gap}+ collection days without a payment</span><button class="s g sp" data-a="tab" data-t="remind">All reminders</button></div>
-  ${all.length ? `<div class="tbar"><label class="search grow">${ic('search')}<input id="aq" type="search" placeholder="Search name, #loan or area" value="${esc(U.aq)}" aria-label="Search needs attention"></label><select id="asort" aria-label="Sort">${opt('overdue', 'Most overdue')}${opt('balance', 'Highest balance')}${opt('area', 'Area')}${opt('last', 'Last paid')}</select></div>${areaChips(all, U.aarea, 'aarea')}` : ''}
+  ${all.length ? `<div class="tbar"><label class="search grow">${ic('search')}<input id="aq" type="search" placeholder="Search name, #loan or area" value="${esc(U.aq)}" aria-label="Search needs attention"></label>${areaDD('attention', all, U.aarea)}<select id="asort" aria-label="Sort">${opt('overdue', 'Most overdue')}${opt('balance', 'Highest balance')}${opt('area', 'Area')}${opt('last', 'Last paid')}</select></div>` : ''}
   ${!all.length ? '<div class="empty"><b>Nobody is behind</b>Loans show up here after ' + S.settings.gap + ' collection days without a payment.</div>' : !list.length ? '<div class="empty">No matches.</div>' : `<div class="tw"><table class="att"><thead><tr><th>Borrower</th><th>Area</th><th>Overdue</th><th class="r">Balance</th><th>Last paid</th><th class="r"><span class="mut">Actions</span></th></tr></thead><tbody>${list
-    .map(({ l, c }) => `<tr><td><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}</td><td class="c-area">${esc(area(l)) || '<span class="mut">—</span>'}</td><td><span class="pill ${c.sev}">${c.missed} days</span></td><td class="r num">${money(c.out)}</td><td class="c-last">${c.last ? fmtShort(c.last) : '<span class="mut">never</span>'}</td><td class="acts"><div class="row"><button class="ic g w" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button><button class="s" data-a="qcollect" data-id="${esc(l.id)}">Collect</button><button class="s g" data-a="open" data-id="${esc(l.id)}" aria-label="Open ${esc(l.name)}">Open</button></div></td></tr>`)
+    .map(({ l, c }) => `<tr><td><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}</td><td class="c-area">${esc(area(l)) || '<span class="mut">—</span>'}</td><td><span class="pill ${c.sev}">${c.missed} days</span></td><td class="r num" style="font-weight:650">${money(c.out)}</td><td class="c-last">${c.last ? fmtShort(c.last) : '<span class="mut">never</span>'}</td><td class="acts"><div class="row"><button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button><button class="s p" data-a="qcollect" data-id="${esc(l.id)}">Collect</button><button class="ic g" data-a="open" data-id="${esc(l.id)}" title="Open ledger" aria-label="Open ${esc(l.name)}">${ic('open')}</button></div></td></tr>`)
     .join('')}</tbody></table></div>`}</section>`;
 }
 
@@ -192,10 +238,10 @@ function status(c) {
 }
 function loanRow(l, c, multi) {
   const pct = Math.min(100, Math.floor((c.paid * 100) / l.principal));
-  return `<div class="loan"><div><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}<div class="sub">${esc([l.work, l.native].filter(Boolean).join(' · '))}</div><div class="mob num">Balance <b>${money(c.out)}</b> ${status(c)}</div></div>
+  return `<div class="loan"><div><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}<div class="sub">${esc([l.work, area(l)].filter(Boolean).join(' · '))}</div><div class="mob num">Balance <b>${money(c.out)}</b> ${status(c)}</div></div>
   <div class="hide num"><span class="lbl">Balance</span><br><b>${money(c.out)}</b></div><div class="hide"><div class="bar" style="margin-bottom:4px"><i style="width:${pct}%"></i></div><span class="sub">${pct}% of ${money(l.principal)}</span></div>
   <div class="hide">${status(c)}<div class="sub">last ${c.last ? fmtShort(c.last) : 'never'}</div></div>
-  <div class="row" style="gap:4px">${c.closed ? '' : `<button class="ic g w" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button>`}<button class="s" data-a="open" data-id="${esc(l.id)}">Open</button></div></div>`;
+  <div class="row" style="gap:4px">${c.closed ? '' : `<button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button>`}<button class="s" data-a="open" data-id="${esc(l.id)}">Open</button></div></div>`;
 }
 function loans() {
   const q = U.lq.trim().toLowerCase();
@@ -207,8 +253,8 @@ function loans() {
   I.sort(so[U.lsort]);
   const opt = (v, t) => `<option value="${v}" ${U.lsort === v ? 'selected' : ''}>${t}</option>`;
   return `<div class="tbar" style="margin-bottom:10px"><label class="search grow">${ic('search')}<input id="q" type="search" placeholder="Search name, number, work, place, phone" value="${esc(U.lq)}" aria-label="Search loans"></label><select id="so" aria-label="Sort">${opt('no', 'Sort: loan no')}${opt('bal', 'Sort: balance')}${opt('miss', 'Sort: days missed')}${opt('name', 'Sort: name')}${opt('area', 'Sort: area')}</select><button class="p sp" data-a="newloan">Add loan</button></div>
-  <div class="chips">${[['active', 'Active'], ['due', 'Behind'], ['closed', 'Closed'], ['all', 'All']].map(([k, t]) => `<button class="fchip ${U.lf === k ? 'on' : ''}" data-a="filter" data-f="${k}">${t} <span class="n">${all.filter(F[k]).length}</span></button>`).join('')}</div>
-  <div class="card list" id="list" style="padding:4px 14px">${I.length ? I.map((x) => loanRow(x.l, x.c, multi)).join('') : '<div class="empty">No loans match.</div>'}</div>`;
+  <div class="seg" role="group" aria-label="Show" style="margin:0 0 14px">${[['active', 'Active'], ['due', 'Behind'], ['closed', 'Closed'], ['all', 'All']].map(([k, t]) => `<button class="${U.lf === k ? 'on' : ''}" data-a="filter" data-f="${k}" aria-pressed="${U.lf === k}">${t} <span class="mut">${all.filter(F[k]).length}</span></button>`).join('')}</div>
+  <div class="card list" id="list" style="padding:4px 18px">${I.length ? I.map((x) => loanRow(x.l, x.c, multi)).join('') : '<div class="empty">No loans match.</div>'}</div>`;
 }
 
 /* --- Collect: built for fast end-of-day entry --- */
@@ -216,30 +262,51 @@ function collectList() {
   const d = U.cd;
   const q = U.cq.trim().toLowerCase();
   const base = items().filter((x) => (!x.c.closed && x.l.start <= d) || paidOn(x.l, d) > 0);
-  const I = base.filter((x) => (U.carea === '' || area(x.l) === U.carea) && matches(x.l, q));
+  const I = base.filter((x) => inArea(x.l, U.carea) && matches(x.l, q));
   I.sort((a, b) => (paidOn(a.l, d) > 0) - (paidOn(b.l, d) > 0) || area(a.l).localeCompare(area(b.l)) || (parseFloat(a.l.no) || 0) - (parseFloat(b.l.no) || 0));
   return { base, I };
+}
+function behind(c) {
+  if (c.closed) return '<span class="ok">Closed</span>';
+  if (!c.missed) return 'On track';
+  return `<span class="${c.sev === 'high' ? 'crim' : c.sev === 'mid' ? 'amb' : ''}">${c.missed} day${c.missed > 1 ? 's' : ''} missed</span>`;
+}
+function collectRowHtml({ l, c }, d, multi) {
+  const ps = livePays(l).filter((p) => p.d === d);
+  const paid = ps.reduce((t, x) => t + x.a, 0);
+  const id = esc(l.id);
+  const who = `<div class="who"><button class="lnk" data-a="open" data-id="${id}" title="${esc(l.name)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}<div class="sub">${esc(area(l) || 'No area')}</div></div>`;
+  const bal = `<div class="bal num">${money(c.out)}<div class="sub">${behind(c)}</div></div>`;
+  const more = (kind) => `<button class="ic g" data-a="cmenu" data-id="${id}" data-kind="${kind}" aria-label="More actions for ${esc(l.name)}" aria-haspopup="menu" aria-expanded="false">${ic('more')}</button>`;
+  const busyCls = INFLIGHT.has(l.id) ? ' busy' : '';
+  if (paid) {
+    const modes = [...new Set(ps.map((x) => x.m).filter(Boolean).map((m) => MODE_LABEL[m]))].join(', ');
+    const notes = ps.map((x) => x.n).filter(Boolean).join('; ');
+    return `<div class="crow done${busyCls}" data-row="${id}">${who}${bal}<div><div class="got num">${ic('check')}${money(paid)}${modes ? ` <small>${esc(modes)}</small>` : ''}</div>${notes ? `<div class="sub" style="text-align:right" title="${esc(notes)}">${esc(notes)}</div>` : ''}</div><div class="acts"><button class="s" data-a="receipt" data-id="${id}" data-d="${d}" ${validPhone(l.phone) ? '' : 'disabled title="No valid WhatsApp number"'}>${ic('receipt')}Receipt</button>${more('paid')}</div></div>`;
+  }
+  return `<div class="crow${busyCls}" data-row="${id}">${who}${bal}<label class="amt"><span>₹</span><input class="ci num" id="ca_${id}" data-id="${id}" inputmode="decimal" value="${toRupeeText(Math.min(c.usual, c.out))}" aria-label="Amount for ${esc(l.name)}" autocomplete="off" enterkeyhint="next"></label><div class="acts"><button class="p" data-a="cpay" data-id="${id}" ${canWrite().ok ? '' : 'disabled'}>Collect</button>${more('open')}</div></div>`;
 }
 function collect() {
   const d = U.cd;
   const { base, I } = collectList();
   const st = dayStats(S.loans, d, O());
   const multi = multiLoans(items());
+  const pct = st.expected ? Math.min(100, Math.round((st.collected * 100) / st.expected)) : st.collected ? 100 : 0;
+  const q = xlOffline() ? pendingEntries(S) : 0;
   const seg = MODES.map((m) => `<button class="${U.mode === m ? 'on' : ''}" data-a="mode" data-m="${m}" aria-pressed="${U.mode === m}">${MODE_LABEL[m]}</button>`).join('');
-  const row = ({ l, c }) => {
-    const ps = livePays(l).filter((p) => p.d === d);
-    const p = ps.reduce((t, x) => t + x.a, 0);
-    const id = esc(l.id);
-    const left = `<div><button class="lnk" data-a="open" data-id="${id}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}<div class="sub">${esc(area(l) || '—')} · Balance ${money(c.out)} · ${c.closed ? 'closed' : c.missed ? `${c.missed} days missed` : 'on track'}</div></div>`;
-    if (p) {
-      return `<div class="crow done">${left}<div class="ent paid"><span class="ok num">${ic('check')} ${esc([money(p), [...new Set(ps.map((x) => x.m).filter(Boolean).map((m) => MODE_LABEL[m]))].join(', '), ps.map((x) => x.n).filter(Boolean).join('; ')].filter(Boolean).join(' · '))}</span><button class="s w" data-a="receipt" data-id="${id}" data-d="${d}" ${validPhone(l.phone) ? '' : 'disabled'}>Receipt</button><button class="s g d" data-a="cvoid" data-id="${id}" data-p="${esc(ps[ps.length - 1].id)}">Void</button></div></div>`;
-    }
-    return `<div class="crow">${left}<div class="ent"><input class="ci num" id="ca_${id}" data-id="${id}" inputmode="decimal" placeholder="${toRupeeText(c.usual)}" aria-label="Amount for ${esc(l.name)}" autocomplete="off"><input class="cn" id="cn_${id}" data-id="${id}" placeholder="Remark (optional)" aria-label="Remark for ${esc(l.name)}" autocomplete="off"><button class="s p" data-a="cpay" data-id="${id}">Record</button><button class="s" data-a="cemi" data-id="${id}" title="Record the usual installment">EMI ${money(c.usual)}</button><button class="s g" data-a="cclose" data-id="${id}" title="Pay off the full balance of ${money(c.out)}">Close</button></div></div>`;
-  };
-  return `<div class="card" style="padding:12px 14px"><div class="tbar"><label style="width:auto">Date<input type="date" id="cd" value="${d}" max="${today()}"></label><label class="grow">Find borrower<span class="search" style="display:block;margin-top:4px">${ic('search')}<input id="cq" type="search" placeholder="Name, #loan or area" value="${esc(U.cq)}" style="margin:0"></span></label><div><span class="lbl">Payment mode</span><div class="seg" role="group" aria-label="Payment mode" style="margin-top:4px;display:flex">${seg}</div></div>
-  <div class="sp" style="text-align:right"><span class="lbl">Collected on ${d === today() ? 'today' : fmtShort(d)}</span><div class="num" style="font-size:20px;font-weight:650">${money(st.collected)} <span class="mut small">/ ${money(st.expected)}</span></div><span class="sub">${st.paidLoans} of ${st.active} loans · ${st.payments} payments</span></div></div>${areaChips(base, U.carea, 'carea')}</div>
-  <div class="card list" id="clist" style="padding:2px 14px">${I.length ? I.map(row).join('') : `<div class="empty">${base.length ? 'No matches.' : 'No active loans on this date.'}</div>`}</div>
-  <p class="mut small">Type an amount and press Enter (empty records the usual amount); the cursor moves to the next borrower. EMI records the usual installment, Close pays off the balance. Every entry can be undone for 10 seconds, and voided later with a reason.</p>`;
+  return `<section class="card" aria-label="Filters">
+  <div class="fbar"><label class="search">${ic('search')}<input id="cq" type="search" placeholder="Search name, #loan or area" value="${esc(U.cq)}" aria-label="Search borrowers"></label>${areaDD('collect', base, U.carea) || '<span></span>'}<div class="seg" role="group" aria-label="Payment mode">${seg}</div><input class="datein" type="date" id="cd" value="${d}" max="${today()}" aria-label="Collection date"></div>
+  <div class="strip"><div><span class="lbl">Collected ${d === today() ? 'today' : `on ${fmtShort(d)}`}</span><div class="money ok">${money(st.collected)} <span class="mut small">/ ${money(st.expected)} expected</span></div></div><div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Collected against expected"><i style="width:${pct}%"></i></div><span class="mut small">${st.paidLoans} of ${st.active} loans · ${st.payments} payment${st.payments === 1 ? '' : 's'}</span>${q ? `<button class="pill mid" data-a="syncxl" style="border:0;cursor:pointer">${ic('sync')}${q} pending sync</button>` : ''}</div></section>
+  <section class="card cgrid" style="padding:0;overflow:hidden" aria-label="Borrowers"><div class="chead"><span>Borrower &amp; area</span><span>Balance &amp; status</span><span style="text-align:right">Amount</span><span></span></div><div id="clist">${I.length ? I.map((x) => collectRowHtml(x, d, multi)).join('') : `<div class="empty">${base.length ? 'No matches.' : 'No active loans on this date.'}</div>`}</div></section>
+  <p class="mut small">The amount is filled with the usual installment. Change it if needed, then press Enter or Collect; the cursor moves to the next borrower. The ⋯ menu has a remark, a custom amount, settling the loan and its ledger. Every entry can be undone for 10 seconds and voided later with a reason.</p>`;
+}
+function collectMenuHtml(l, kind) {
+  const id = esc(l.id);
+  if (kind === 'paid') {
+    const last = livePays(l).filter((p) => p.d === U.cd).slice(-1)[0];
+    return `<button role="menuitem" data-a="ccustom" data-id="${id}">${ic('plus')}Record another payment</button><button role="menuitem" data-a="cremark" data-id="${id}">${ic('note')}Add with remark</button><button role="menuitem" data-a="open" data-id="${id}">${ic('ledger')}View ledger</button><hr>${last ? `<button role="menuitem" class="d" data-a="cvoid" data-id="${id}" data-p="${esc(last.id)}">${ic('ban')}Void ${money(last.a)} entry</button>` : ''}`;
+  }
+  return `<button role="menuitem" data-a="cremark" data-id="${id}">${ic('note')}Add remark</button><button role="menuitem" data-a="ccustom" data-id="${id}">${ic('rupee')}Custom amount</button><button role="menuitem" data-a="csettle" data-id="${id}">${ic('settle')}Close / settle loan</button><hr><button role="menuitem" data-a="open" data-id="${id}">${ic('ledger')}View ledger</button>`;
 }
 
 /* --- Reminders --- */
@@ -258,29 +325,40 @@ function remind() {
 function excel() {
   const s = S.settings, x = S.xl;
   const opt = (v, o) => o.map(([k, t]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${t}</option>`).join('');
-  const p = pendingCount();
+  const p = S.xl ? pendingEntries(S) : 0;
   return `<div class="col2"><div>
-  <section class="card"><h2>Excel link</h2><p class="mut" style="margin-top:0">${x ? `Linked to <b>${esc(x.name)}</b>${x.at ? `. Last sync ${new Date(x.at).toLocaleString()}` : ''}. Save in Excel and this page updates within seconds; changes made here are written back after a backup is taken.` : FSA ? 'Link your Excel file so this page updates every time you save it, and edits here go back into the file.' : 'This browser cannot link files live (Android and Safari cannot). After each Excel change, press Upload Excel. To get app changes back into Excel, use Share Excel or Download Excel.'}</p>
+  <section class="card"><h2>Excel link</h2><p class="mut" style="margin-top:0">${x ? `Linked to <b>${esc(x.name)}</b>${x.at ? `. Last sync ${stamp(Date.parse(x.at))} IST` : ''}. Save in Excel and this page updates within seconds; changes made here are written back after a backup is taken.` : FSA ? 'Link your Excel file so this page updates every time you save it, and edits here go back into the file.' : 'This browser cannot link files live (Android and Safari cannot). After each Excel change, press Upload Excel. To get app changes back into Excel, use Share Excel or Download Excel.'}</p>
    ${xlErr ? `<div class="banner amb">${ic('alert')}${esc(xlErr)}</div>` : ''}
    <div class="row">${FSA ? `<button class="p" data-a="connect">${x ? 'Link a different file' : 'Link Excel file'}</button>` : ''}${H && !perm.r ? '<button class="p" data-a="reconnect">Reconnect</button>' : ''}<button ${FSA ? '' : 'class="p"'} data-a="upload">Upload Excel</button><button data-a="dlxl">Download Excel</button>${navigator.share ? '<button data-a="sharexl">Share Excel</button>' : ''}${x ? '<button data-a="pullnow">Sync now</button><button class="d g" data-a="disc">Unlink</button>' : ''}</div>
    ${x ? `<label style="margin-top:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;min-height:0" id="s_write" ${x.write ? 'checked' : ''}> Write changes made in the app back into the Excel file</label>` : ''}
-   <p class="mut small" style="margin-bottom:0">${p} change${p === 1 ? '' : 's'} waiting to reach Excel.${REVIEW ? ' Paused: <button class="s" data-a="review">review Excel changes</button>' : ''}</p>
+   <p class="mut small" style="margin-bottom:0">${p ? `<b>${p}</b> entr${p === 1 ? 'y' : 'ies'} waiting to reach Excel${xlOffline() ? ' (offline queue, kept on this device)' : ''}.` : 'Excel is up to date with the app.'}${REVIEW ? ' Paused: <button class="s" data-a="review">review Excel changes</button>' : ''}</p>
    ${parseNotes.length ? `<details style="margin-top:10px"><summary class="small">${parseNotes.length} note${parseNotes.length > 1 ? 's' : ''} from the last Excel read</summary><div class="msg">${esc(parseNotes.slice(0, 200).join('\n'))}</div></details>` : ''}</section>
   <section class="card"><h2>Excel backups</h2><p class="mut small" style="margin-top:0">Before every write to Excel the current file is copied as <span class="num">VSM_Finance_YYYY-MM-DD_HH-mm-ss.xlsx</span>. The newest ${BACKUPS} are kept in this browser${DIR ? ` and in the folder “${esc(DIR.name)}”` : ''}.</p>
    ${dirErr ? `<div class="banner amb">${ic('alert')}${esc(dirErr)} <button class="s" data-a="bkdirok">Allow</button></div>` : ''}
    <div id="bklist" class="small mut">Loading…</div>
    <div class="row" style="margin-top:10px">${typeof window.showDirectoryPicker === 'function' ? `<button data-a="bkdir">${DIR ? 'Change backups folder' : 'Also save backups to a folder'}</button>` : ''}</div></section>
   <section class="card"><h2>Data check</h2><div id="integ">${integSummary()}</div><div class="row" style="margin-top:10px"><button data-a="integ">Run check</button></div></section>
-  <section class="card"><h2>Backup and export</h2><p class="mut small" style="margin-top:0">Last backup: ${S.bk ? new Date(S.bk).toLocaleString() : 'never'}. Storage: ${persisted === true ? 'kept by the phone (will not be cleared automatically)' : persisted === false ? 'the browser may clear it if the phone runs low on space; install the app and keep backups' : 'unknown'}.</p>
+  ${areaPanel()}
+  <section class="card"><h2>Backup and export</h2><p class="mut small" style="margin-top:0">Last backup: ${S.bk ? `${stamp(S.bk)} IST` : 'never'}. Storage: ${persisted === true ? 'kept by the phone (will not be cleared automatically)' : persisted === false ? 'the browser may clear it if the phone runs low on space; install the app and keep backups' : 'unknown'}.</p>
    <div class="row"><button class="p" data-a="bkenc">Encrypted backup</button><button data-a="bk">Plain backup (.json)</button><button data-a="rs">Restore backup</button><button data-a="csv">Export loans (CSV)</button></div><p class="mut small" style="margin-bottom:0">Plain backups and CSV files contain borrower names, phone numbers and balances. Keep them private.</p></section>
   </div><div>
-  <section class="card"><h2>Settings</h2><div class="f"><label>Business name<input id="s_biz" maxlength="60" value="${esc(s.biz)}"></label><label>Country code<input id="s_cc" inputmode="numeric" value="${esc(s.cc)}"></label><label>Remind after this many days without payment<input id="s_gap" type="number" min="1" max="60" value="${s.gap}"></label><label>Appearance<select id="s_theme">${opt(s.theme, [['auto', 'Match phone / computer'], ['light', 'Light'], ['dark', 'Dark']])}</select></label><label style="display:flex;gap:8px;align-items:center;margin-top:20px"><input type="checkbox" style="width:auto;min-height:0" id="s_sun" ${s.skipSun ? 'checked' : ''}>Do not count Sundays</label></div>
+  <section class="card"><h2>Settings</h2><div class="f"><label>Business name<input id="s_biz" maxlength="60" value="${esc(s.biz)}"></label><label>Country code<input id="s_cc" inputmode="numeric" value="${esc(s.cc)}"></label><label>Remind after this many days without payment<input id="s_gap" type="number" min="1" max="60" value="${s.gap}"></label><label>Appearance<select id="s_theme">${opt(s.theme, [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match phone / computer']])}</select></label><label style="display:flex;gap:8px;align-items:center;margin-top:20px"><input type="checkbox" style="width:auto;min-height:0" id="s_sun" ${s.skipSun ? 'checked' : ''}>Do not count Sundays</label></div>
    <label style="margin-top:12px">Reminder message. Use {name} {no} {biz} {bal} {emi} {last} {paid} {total}<textarea id="s_tpl" rows="4" maxlength="1000">${esc(s.tpl)}</textarea></label><div class="row" style="margin-top:10px"><button class="p" data-a="saveset">Save settings</button><button data-a="tplen">Use English message</button><button data-a="tplta">Use Tamil message</button></div></section>
-  <section class="card"><h2>Security</h2>${!crypto.subtle ? '<p class="mut">PIN lock and encryption need a secure page. They are not available in this mode.</p>' : S.sec ? `<p class="ok" style="margin-top:0">PIN lock is on.</p><div class="row"><button data-a="locknow">Lock now</button><button data-a="pinchg">Change PIN</button><button class="d" data-a="pinrm">Remove PIN</button></div><label style="margin-top:12px;max-width:260px">Auto-lock after<select id="s_lock">${opt(s.lockMin, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [0, 'Never']])}</select></label><p class="mut small">Press Save settings to apply the auto-lock time.</p>` : '<p class="mut" style="margin-top:0">Protect the app with a PIN. It locks automatically when idle.</p><button class="p" data-a="pinset">Set PIN</button>'}
+  <section class="card"><h2>Security</h2>${!crypto.subtle ? '<p class="mut">PIN lock and encryption need a secure page. They are not available in this mode.</p>' : S.sec ? `<p class="ok" style="margin-top:0">PIN lock is on.</p><div class="row"><button data-a="locknow">Lock now</button><button data-a="pinchg">Change PIN</button><button class="d" data-a="pinrm">Remove PIN</button></div><label style="margin-top:12px;max-width:260px">Auto-lock after<select id="s_lock">${opt(s.lockMin, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [0, 'Never']])}</select></label><p class="mut small">Press Save settings to apply the auto-lock time.</p>` : '<p class="mut" style="margin-top:0">Protect the desk with a 4 to 8 digit PIN. It locks after 15 minutes without use (change it after setting the PIN). Only a salted hash of the PIN is stored.</p><button class="p" data-a="pinset">Set PIN</button>'}
    <p class="mut small" style="margin-bottom:0">The PIN locks the screen. It does not encrypt what the browser stores. Use the encrypted backup for copies you keep or send.</p></section>
   <section class="card"><div class="card-h"><h2>Audit log</h2><button class="s sp" data-a="auditcsv">Export full log (CSV)</button></div><p class="mut small" style="margin-top:0">Every payment, void, correction, loan change, sync and restore, with time, amount, mode and note. Entries are only ever added.</p>
    <div class="tw"><table><tbody>${RECENT.slice().reverse().map((e) => `<tr><td class="mut small">${esc(e.ts)}</td><td>${esc(ACT[e.act] || e.act)}</td><td>${e.no ? `#${esc(e.no)} ${esc(e.name)}` : ''}</td><td class="r num">${e.amt != null ? money(e.amt) : ''}</td><td class="mut small" style="white-space:normal">${esc([MODE_LABEL[e.mode] && e.mode ? MODE_LABEL[e.mode] : '', e.note].filter(Boolean).join(' · '))}</td></tr>`).join('') || '<tr><td class="mut">Nothing yet.</td></tr>'}</tbody></table></div></section>
   </div></div>`;
+}
+/* Area names: likely duplicate spellings, and the aliases already merged. Loans keep Excel's text. */
+function areaPanel() {
+  const names = S.loans.map((l) => l.native);
+  const v = areaVariants(names, S.settings.areas);
+  const al = Object.entries(S.settings.areas);
+  if (!v.length && !al.length) return '';
+  return `<section class="card" id="areas"><div class="card-h"><h2>Area names</h2>${v.length ? `<span class="pill mid">${v.length} to review</span>` : '<span class="pill ok">clean</span>'}</div><p class="mut small" style="margin-top:0">Spellings that look like the same place. Merging groups them under one name in the app; the Excel file keeps what was typed.</p>
+  ${v.map((g, i) => `<div class="areaset">${ic('pin')}<span>${g.names.map((n) => `<b>${esc(n)}</b>`).join(' · ')} <span class="mut">(${g.count} loans)</span></span><span class="sp row"><button class="s p" data-a="areamerge" data-i="${i}">Merge as “${esc(g.keep)}”</button></span></div>`).join('')}
+  ${al.length ? `<details style="margin-top:10px"><summary class="small mut">${al.length} merged spelling${al.length > 1 ? 's' : ''}</summary>${al.map(([k, n]) => `<div class="areaset"><span>“${esc(k)}” → <b>${esc(n)}</b></span><span class="sp"><button class="s g" data-a="areaunmerge" data-k="${esc(k)}">Undo</button></span></div>`).join('')}</details>` : ''}</section>`;
 }
 function integSummary() {
   const t = INTEG.totals;

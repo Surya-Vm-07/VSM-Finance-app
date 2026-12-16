@@ -24,6 +24,34 @@ published site holds the app only. Because the phone is the only copy:
 - A data check runs on load and before every export: Lent − Collected = Outstanding, no negative or
   NaN amounts, no bad or future dates, no duplicate loan numbers, overpayments and same-day repeats
   flagged. Recording a payment above the balance, or a second one the same day, asks first.
+- Amounts are parsed strictly (`parseAmount`): empty, zero, negative, non-numeric and more than two
+  decimals are refused. A Collect row is disabled while its write is in flight, and an exact repeat
+  click (same action, loan and amount) within 700 ms is ignored.
+- "Today" is the date in India (Asia/Kolkata), whatever the device's time zone: `istISO` in
+  `src/core/dates.js`. Backups and log stamps use IST too.
+
+## Collect and areas
+
+- One row per loan in a fixed grid: borrower and area, balance and status, amount, actions. The amount
+  is pre-filled with the usual installment; Enter or **Collect** records it and moves to the next row.
+- The **⋯** menu holds Add remark, Custom amount, **Close / settle loan** and View ledger. Settling shows
+  the loan amount, collected so far, the last payment and the remaining balance before anything is recorded.
+- One filter row: search, an Area dropdown with counts and its own search, Cash | UPI | Bank, and the date.
+- Area names are cleaned for display (trimmed, spaces collapsed, case and common spelling variants such as
+  Thiruvarur / Tiruvarur grouped). Excel tab → **Area names** lists the variants; "Merge as …" saves an
+  alias in settings. The workbook itself is never rewritten for this.
+
+## Security
+
+- Optional PIN (4–8 digits), stored only as a salted PBKDF2-SHA256 hash (200k iterations); 5 wrong tries
+  lock it for a while. Auto-lock after 15 minutes idle by default (Excel tab → Security; 1–30 min or never).
+  Home suggests setting one until you do or tap Not now.
+- Text written to `.xlsx` or `.csv` that starts with `= + - @`, a tab or a carriage return is prefixed
+  with `'` so Excel shows it as text instead of running it as a formula; the prefix is removed on import.
+- A picked file must be `.xlsx` (not `.xls`, `.xlsm`, `.xlsb` or `.csv`), at most 20 MB, and start with the
+  ZIP signature before ExcelJS sees it. Header names and restored settings cannot set `__proto__`.
+- Every value shown in the page is escaped; WhatsApp links use `encodeURIComponent` and a digits-only number.
+- The CSP allows only the hashed inline scripts and self-hosted fonts (Inter, OFL, in `vendor/fonts`).
 
 ## Excel safety (Chrome or Edge on a computer, linked file)
 
@@ -35,6 +63,11 @@ published site holds the app only. Because the phone is the only copy:
    named `VSM_Finance_YYYY-MM-DD_HH-mm-ss.xlsx`).
 4. The file is written through Chrome's swap-file stream (replaced on close, aborted on any error),
    then read back and hash-checked.
+
+**Offline queue.** If a file was linked but the app cannot write to it (permission lapsed, file moved,
+another device), entries are still saved on the device at once and counted as "N pending sync" in the
+header, in a banner and on the Collect strip. **Reconnect & sync to Excel** re-links and writes them in
+one go, through the steps above. Recording is locked only if the browser cannot store data either.
 
 Sheets, styles and formulas are kept: the payment total stays where the book has it (`C106`,
 `SUM(C5:C104)`) and `D5` keeps `SUM(E2-C106)`. The total row only moves down when a loan has more
@@ -61,23 +94,25 @@ npm run e2e -w @vsm/loan-desk
 Runs the phone and desktop end-to-end checks in headless Chromium. It needs Playwright.
 
 `npx vitest run --project loan-desk` runs the unit tests for the core modules (money, dates, model,
-merge, integrity, Excel round trip with ExcelJS) and checks the build: the CSP hashes match the
+merge, integrity, Excel round trip with ExcelJS; IST dates, strict amounts, area names, formula
+injection, file checks and the offline-queue count in `hardening.test.ts`) and checks the build: the CSP hashes match the
 scripts, no borrower data is shipped, every offline file is cached and the manifest is installable.
 
-The e2e covers a 390 px phone (16 steps) and a desktop with a simulated linked file (7 steps: link,
-write with backup, merge with a concurrent Excel edit, removal and name conflicts).
+The e2e covers a 390 px phone (16 steps) and a desktop with a simulated linked file (8 steps: link,
+write with backup, merge with a concurrent Excel edit, removal and name conflicts, the ⋯ settle flow
+and the brand button resetting to Today).
 
 ## Files
 
 | Path | What it is |
 |---|---|
 | `src/shell.html` | Markup and styles. The CSP's `script-src` is filled in at build time. |
-| `src/core/*.js` | Pure ES modules with unit tests: `money`, `dates`, `model` (loans, payments, `calc`, guards), `merge` (3-way Excel sync), `integrity` (reconcile), `excel` (parse and write; ExcelJS is passed in), `state` (load and migrate v2 → v3). |
+| `src/core/*.js` | Pure ES modules with unit tests: `money`, `dates` (IST), `areas` (area-name cleaning and aliases), `model` (loans, payments, `calc`, guards), `merge` (3-way Excel sync), `integrity` (reconcile), `excel` (parse and write; ExcelJS is passed in), `state` (load and migrate v2 → v3). |
 | `src/app/NN-*.js` | The app, in order: base (storage, IndexedDB, audit, toast, dialogs), excel (link, sync, review, write pipeline), money (record, undo, void, correct), whatsapp, screens, drawer, security (PIN, encrypted backup, CSV), boot (events). It starts empty; borrowers come from Excel, a backup, or by hand. |
 | `src/sw.js` | Offline cache. The version is derived from the built content. |
 | `src/manifest.webmanifest`, `icons/` | Install metadata and icons. Regenerate the icons with `node scripts/icons.cjs`. |
 | `build.mjs` | Bundles the core modules and app parts into one strict script (no eval), inlines ExcelJS, computes the CSP hashes, and writes `dist/`. Needs only Node: no `npm install`. |
-| `vendor/` | ExcelJS 4.4.0 browser build (MIT, licence alongside), checked by hash in the build test. |
+| `vendor/` | ExcelJS 4.4.0 browser build (MIT, licence alongside), checked by hash in the build test; Inter variable font (latin and latin-ext woff2, OFL) from @fontsource-variable/inter 5.2.8. |
 
 Never edit `dist/index.html` by hand. A changed script with a stale hash shows a blank page.
 

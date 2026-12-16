@@ -1,24 +1,24 @@
 /* ---------- actions (one delegated click handler; buttons carry data-a) ---------- */
 const byId = (d) => findLoan(d.id);
-async function collectRow(id, kind) {
+/** Collect button / Enter in a row: the amount box must hold a real amount (pre-filled with the EMI). */
+async function collectRow(id) {
   const l = findLoan(id);
-  if (!l) return;
-  const c = calc(l, O());
+  if (!l || INFLIGHT.has(id)) return;
   const amt = document.getElementById(`ca_${id}`);
-  const v = amt ? amt.value.trim() : '';
-  const a = kind === 'emi' ? c.usual : kind === 'close' ? c.out : v === '' ? c.usual : toPaise(v);
-  if (!a || a <= 0) return toast('Enter an amount like 500 or 250.50.');
-  if (kind === 'close') {
-    const r = await ask({ title: `Close loan #${l.no}?`, body: `Records ${money(c.out)} from ${esc(l.name)} on ${fmtLong(U.cd)}, which pays the loan off.`, choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: `Record ${money(c.out)}`, cls: 'p' }] });
-    if (!r) return;
+  const pa = parseAmount(amt ? amt.value : '');
+  if (!pa.ok) {
+    if (amt) amt.focus();
+    return toast(pa.msg);
   }
   const order = [...document.querySelectorAll('#clist input.ci')].map((x) => x.dataset.id);
   const next = order[order.indexOf(id) + 1];
-  const noteEl = document.getElementById(`cn_${id}`);
-  const p = await recordPayment(l, U.cd, a, U.mode, noteEl ? noteEl.value : '');
+  const p = await recordPayment(l, U.cd, pa.paise, U.mode, '');
   if (p && next) {
     const n = document.getElementById(`ca_${next}`);
-    if (n) n.focus();
+    if (n) {
+      n.focus();
+      n.select();
+    }
   }
 }
 const A = {
@@ -26,6 +26,61 @@ const A = {
     TAB = d.t;
     render();
     window.scrollTo(0, 0);
+  },
+  /* The brand: back to Today with every filter cleared. */
+  home: () => {
+    Object.assign(U, blankFilters());
+    TAB = 'home';
+    if (D().open) closeDlg();
+    render();
+    window.scrollTo(0, 0);
+  },
+  cmenu: (d, b) => {
+    const l = byId(d);
+    if (!l) return;
+    if (menuFor === b) return closeMenu();
+    openMenu(b, collectMenuHtml(l, d.kind));
+  },
+  areamenu: (d, b) => {
+    if (menuFor === b) return closeMenu();
+    openMenu(b, areaMenuHtml(d.k), '#msq');
+  },
+  setarea: (d) => {
+    if (d.k === 'collect') U.carea = d.v;
+    else U.aarea = d.v;
+    closeMenu();
+    render();
+    const n = document.getElementById(`dd_${d.k}`);
+    if (n) n.focus();
+  },
+  cremark: (d) => askAmount(d.id, true),
+  ccustom: (d) => askAmount(d.id, false),
+  csettle: (d) => askSettle(d.id),
+  syncxl: syncXl,
+  pinlater: () => {
+    S.settings.pinAsk = false;
+    save();
+    render();
+    toast('You can set a PIN any time in Excel & settings → Security.');
+  },
+  areamerge: (d) => {
+    const g = areaVariants(S.loans.map((l) => l.native), S.settings.areas)[Number(d.i)];
+    if (!g) return;
+    const al = { ...S.settings.areas };
+    for (const n of g.names) if (areaKey(n) !== areaKey(g.keep)) al[areaKey(n)] = g.keep;
+    S.settings.areas = cleanAliases(al);
+    audit('SETTINGS', { note: `Areas merged: ${g.names.join(', ')} → ${g.keep}` });
+    save();
+    render();
+    toast(`${g.names.length} spellings now show as ${g.keep}. Excel is unchanged.`);
+  },
+  areaunmerge: (d) => {
+    const al = { ...S.settings.areas };
+    delete al[d.k];
+    S.settings.areas = cleanAliases(al);
+    audit('SETTINGS', { note: `Area merge undone: ${d.k}` });
+    save();
+    render();
   },
   open: (d) => {
     if (CF().open) CF().close();
@@ -70,9 +125,7 @@ const A = {
   addclose: (d) => drawerPay(d.id, 'close'),
   pvoid: (d) => askVoid(d.id, d.p),
   pcorrect: (d) => askCorrect(d.id, d.p),
-  cpay: (d) => collectRow(d.id, 'amt'),
-  cemi: (d) => collectRow(d.id, 'emi'),
-  cclose: (d) => collectRow(d.id, 'close'),
+  cpay: (d) => collectRow(d.id),
   cvoid: (d) => askVoid(d.id, d.p),
   qcollect: (d) => quickCollect(d.id),
   remind: (d) => {
@@ -159,13 +212,34 @@ const A = {
 };
 
 /* ---------- events ---------- */
+/* Money actions ignore an exact repeat (same action, loan and typed amount) within 700 ms:
+   a double tap or key repeat. A different amount typed straight after is a new entry. */
+const DEBOUNCE = new Set(['cpay', 'qcollect', 'addpay', 'addemi', 'addclose', 'csettle', 'cremark', 'ccustom', 'syncxl']);
+let lastClick = { k: '', t: 0 };
 document.addEventListener('click', (e) => {
+  if (!MENU.hidden && !MENU.contains(e.target) && !(menuFor && menuFor.contains(e.target))) closeMenu();
   const b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
   e.preventDefault();
+  const amt = b.dataset.a === 'addpay' ? $('#pa') : b.dataset.a === 'cpay' ? document.getElementById(`ca_${b.dataset.id}`) : null;
+  const k = `${b.dataset.a}|${b.dataset.id || ''}|${amt ? amt.value : ''}`;
+  const now = Date.now();
+  if (DEBOUNCE.has(b.dataset.a) && lastClick.k === k && now - lastClick.t < 700) return;
+  lastClick = { k, t: now };
+  if (MENU.contains(b) && b.dataset.a !== 'setarea') closeMenu();
   const f = A[b.dataset.a];
-  if (f) f(b.dataset);
+  if (f) f(b.dataset, b);
 });
+/* Area search inside the picker. */
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'msq') return;
+  const q = e.target.value.trim().toLowerCase();
+  MENU.querySelectorAll('[data-a=setarea]').forEach((x) => (x.hidden = !!q && !x.dataset.f.includes(q)));
+});
+window.addEventListener('resize', closeMenu);
+window.addEventListener('scroll', (e) => {
+  if (!MENU.contains(e.target)) closeMenu();
+}, { passive: true, capture: true });
 const LIVE = { q: 'lq', aq: 'aq', cq: 'cq' };
 document.addEventListener('input', (e) => {
   const k = LIVE[e.target.id];
@@ -198,9 +272,27 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   const t = e.target;
-  if (e.key === 'Enter' && (t.classList.contains('ci') || t.classList.contains('cn'))) {
+  if (!MENU.hidden && MENU.contains(t)) {
+    const all = [...MENU.querySelectorAll('button:not([hidden])')];
+    const i = all.indexOf(t);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      const b = menuFor;
+      closeMenu();
+      if (b) b.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length] || all[0];
+      if (n) n.focus();
+    } else if (e.key === 'Enter' && t.id === 'msq') {
+      e.preventDefault();
+      if (all[0]) all[0].click();
+    }
+    return;
+  }
+  if (e.key === 'Enter' && t.classList.contains('ci')) {
     e.preventDefault();
-    collectRow(t.dataset.id, 'amt');
+    collectRow(t.dataset.id);
   } else if (e.key === 'Escape' && t.classList.contains('ci')) t.value = '';
   else if (e.key === 'Enter' && ['pa', 'pn'].includes(t.id)) {
     e.preventDefault();

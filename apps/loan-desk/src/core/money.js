@@ -78,3 +78,17 @@ export function formatINR(p, opts = {}) {
   const frac = a % 100;
   return `${sign}₹${INR.format(whole)}${frac ? '.' + String(frac).padStart(2, '0') : ''}`;
 }
+
+/**
+ * Strict parse of an amount typed by a person: {ok:true, paise} or {ok:false, msg}.
+ * Rejects empty, non-numeric ("12abc", "1e3"), more than 2 decimals, zero and negative.
+ */
+export function parseAmount(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return { ok: false, msg: 'Enter an amount.' };
+  if (/^-/.test(s.replace(/[₹\s]/g, ''))) return { ok: false, msg: 'The amount must be above zero.' };
+  const p = toPaise(s);
+  if (p === null) return { ok: false, msg: `“${s.slice(0, 20)}” is not an amount. Use digits, like 500 or 250.50.` };
+  if (p <= 0) return { ok: false, msg: 'The amount must be above zero.' };
+  return { ok: true, paise: p };
+}

@@ -82,3 +82,29 @@ references are to `src/app.js` before this upgrade. Section 6 records how each f
 Checked against the developer's real workbook in a scratch folder (never committed): 36 loans,
 725 payments, 0 skipped rows, reconcile clean, and write-then-parse identical. Lent ₹7,08,000,
 collected ₹2,39,200, outstanding ₹4,68,800.
+
+## 7. Upgrade pass (2026-12-16): logic, security and UI
+
+Findings from the follow-up brief, and the fix and test for each.
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| C1 | "Today" came from the device clock, so a phone set to another zone (or the `toISOString().slice(0,10)` pattern) got the wrong business day between 00:00 and 05:30 IST. | `istISO` / `istClock` (Intl `Asia/Kolkata`, fixed +05:30 fallback) for today, date defaults, days missed, stamps and backup names. | `hardening.test.ts` IST (day boundaries, a year hour by hour against Intl); screenshots run with the device in Los Angeles |
+| C2 | The same area appeared several times (`Sholai`, `sholai`, `  sholai `, Thiruvarur/Tiruvarur), splitting filters and counts. | `src/core/areas.js`: clean, case-fold and transliteration key; display uses the most common spelling; an alias map in settings (never written to Excel); Excel tab → Area names lists variants with "Merge as …" and Undo. | `hardening.test.ts` areas |
+| C3 | Formula injection: a name like `=cmd\|…` or `+…` written to `.xlsx` or the CSV log runs as a formula in Excel. | `formulaSafe` prefixes `'` on `= + - @ \t \r` (and full-width forms) for every text cell and CSV field; `fromFormulaSafe` strips it on import, so names round-trip. | `hardening.test.ts` formula injection, xlsx round trip |
+| C4 | Any file went to ExcelJS: `.xls`, `.csv`, HTML renamed `.xlsx`, very large files. | `checkXlsxFile` (extension, MIME, size ≤ 20 MB) then `checkXlsxBytes` (ZIP signature) before parsing, for upload, pull and the pre-write read. | `hardening.test.ts` file checks |
+| C5 | Prototype pollution: a header cell or a restored settings key named `__proto__` reached plain objects. | Null-prototype maps for headers and aliases; `__proto__`/`prototype`/`constructor` keys rejected; the reminder template uses an own-property lookup. | `hardening.test.ts` `__proto__` header, restored backup |
+| C6 | Double submit: two quick taps could record a payment twice. | Per-loan in-flight lock (row disabled while writing) and an exact-repeat guard (same action, loan and amount within 700 ms); same-day duplicates still ask. | e2e phone (collect, undo, overpay) |
+| C7 | Loose amounts: `''` fell back to the EMI; `1e3`, `-5` and `12.345` were accepted. | `parseAmount`: digits with up to 2 decimals and > 0 only; over-balance asks. | `hardening.test.ts` strict amounts |
+| C8 | When the linked Excel file could not be written, entries were saved locally with no visible signal. | Offline queue: the header chip, a banner and the Collect strip show "N pending sync" (`pendingEntries`); one button re-links and writes. Recording locks only if browser storage is also blocked. | `hardening.test.ts` offline queue |
+| C9 | PIN off by default, auto-lock 5 min. | Auto-lock default 15 min (migrated once), choices up to 30; Home suggests a PIN. Kept PBKDF2-SHA256 200k with a 16-byte salt: stronger than one round of salted SHA-256. | e2e phone (PIN) |
+| C10 | A background re-render (an Excel write landing) closed a ⋯ or Area menu the user had just opened. | `render()` remembers the open menu's button and reopens it on the new one (area search text kept). | e2e desk (⋯ settle), 3 consecutive green runs |
+| C11 | Reminders for a never-paid loan read "your last payment was on not yet". | That clause becomes "no payment has been made yet". | code review |
+| C12 | The Recent payments table cut off the amount column at 390 px. | The Mode column hides below 820 px. | e2e phone screenshot |
+
+UI: a new geometric mark and a clickable brand button (resets every filter and goes to Today); Lucide
+icons at 1.75 px stroke; dark obsidian theme (light and auto still available) with Inter self-hosted and
+tabular figures; emerald only for money collected, red only for critical overdue and destructive actions;
+the Collect grid, ⋯ menu and settle dialog described in the README. A one-off ESLint 9
+(`eslint:recommended`) run over `src/core` and the bundled app script is clean; the deliberate control-
+character strippers carry an inline disable with the reason.

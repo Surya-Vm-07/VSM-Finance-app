@@ -29,6 +29,31 @@ export function sameMultiset(a, b) {
   return true;
 }
 
+/**
+ * How many entries the linked Excel file is behind the app (the offline queue): payments
+ * recorded or voided since the last sync, loans added or edited, and loans deleted.
+ */
+export function pendingEntries(state) {
+  let n = state.del.length;
+  for (const l of state.loans) {
+    const B = state.base[l.id];
+    const live = livePairs(l);
+    if (!B) {
+      n += 1 + live.length;
+      continue;
+    }
+    if (FIELDS.some((f) => l[f] !== B[f])) n++;
+    const m = multiset(B.pays);
+    for (const [d, a] of live) {
+      const k = key(d, a);
+      if (m.get(k)) m.set(k, m.get(k) - 1);
+      else n++;
+    }
+    for (const c of m.values()) n += c;
+  }
+  return n;
+}
+
 export function isDirty(l, B) {
   return !B || FIELDS.some((f) => l[f] !== B[f]) || !sameMultiset(livePairs(l), B.pays);
 }

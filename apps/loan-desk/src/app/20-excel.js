@@ -25,6 +25,27 @@ async function sha(buf) {
   return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 const pendingCount = () => S.loans.filter((l) => isDirty(l, S.base[l.id])).length + S.del.length;
+/** Linked to an Excel file that this page cannot write to right now: entries queue on the device. */
+const xlOffline = () => !!(S.xl && S.xl.write && (!H || !perm.w));
+/**
+ * Can an entry be kept right now? With browser storage it is saved on the device at once
+ * (and queued for Excel). With storage blocked, only a writable linked file can keep it;
+ * otherwise recording is locked instead of letting an entry vanish when the page closes.
+ */
+function canWrite() {
+  if (storeOk) return { ok: true, why: '' };
+  if (H && perm.w && S.xl && S.xl.write && !REVIEW) return { ok: true, why: '' };
+  return { ok: false, why: 'This browser is not keeping data on this device (private window or blocked storage) and no Excel file is connected for writing, so an entry would be lost when the page closes. Open the installed app or a normal window, or reconnect Excel.' };
+}
+/** One click from the offline queue: get permission back, merge Excel's side, write the queue. */
+async function syncXl() {
+  if (!FSA) return toast('This browser cannot write to a file. Use Download Excel or Share Excel to send the latest book.');
+  if (!H) return connectXl();
+  await reconnectXl();
+  if (!perm.w) return toast('Excel is still read-only here. Allow editing when Chrome asks, then try again.');
+  if (!REVIEW) await pushXl();
+  render();
+}
 
 async function chkPerm() {
   if (!H) return;
@@ -167,6 +188,8 @@ async function pullXl(force) {
     const f = await H.getFile();
     if (f.size > MAXF) throw new Error('the file is larger than 20 MB');
     const buf = await f.arrayBuffer();
+    const bad = checkXlsxBytes(buf);
+    if (bad) throw new Error(bad.replace(/\.$/, ''));
     const hash = await sha(buf);
     const meta = { mtime: f.lastModified, size: f.size, hash };
     if (!force && S.xl && S.xl.hash === hash) {
@@ -217,6 +240,8 @@ async function pushXl() {
     const f = await H.getFile();
     if (f.size > MAXF) throw new Error('the file is larger than 20 MB');
     const buf = await f.arrayBuffer();
+    const bad = checkXlsxBytes(buf);
+    if (bad) throw new Error(bad.replace(/\.$/, ''));
     const hash = await sha(buf);
     const changed = S.xl.hash ? hash !== S.xl.hash : f.lastModified !== S.xl.mtime || f.size !== S.xl.size;
     if (changed) {
@@ -303,15 +328,19 @@ function touched() {
 
 async function uploadXl(file) {
   if (!file) return;
-  if (file.size > MAXF) return toast('That file is larger than 20 MB.');
+  const why = checkXlsxFile(file);
+  if (why) return toast(why);
+  let parsed, buf;
   try {
-    const buf = await file.arrayBuffer();
-    const parsed = parseWorkbook(await loadWb(buf));
-    if (!parsed.loans.length) return toast('No loan sheets found. Sheets need No, Name, Work, Native, Amount, Date in row 1.');
-    ingest(parsed, buf, null, 'upload', file.name);
-  } catch {
-    toast('Could not read that file. Use an .xlsx workbook.');
+    buf = await file.arrayBuffer();
+    const bad = checkXlsxBytes(buf);
+    if (bad) return toast(bad);
+    parsed = parseWorkbook(await loadWb(buf));
+  } catch (e) {
+    return toast(`Could not read that workbook${e && /sheets/.test(e.message) ? ` (${e.message})` : ''}. Nothing was changed.`);
   }
+  if (!parsed.loans.length) return toast('No loan sheets found. Each sheet needs No, Name, Work, Native, Amount, Date in row 1. Nothing was changed.');
+  ingest(parsed, buf, null, 'upload', file.name);
 }
 
 /** Integrity gate for exports: errors need an explicit "export anyway". */

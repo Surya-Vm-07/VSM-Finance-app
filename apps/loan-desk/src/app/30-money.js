@@ -4,7 +4,36 @@
  * Record a payment after the guards: errors block; overpayment, a second payment on the
  * same day, and a date before the loan need an explicit choice. Shows a 10-second Undo.
  */
+const INFLIGHT = new Set();
+/** Greys out a Collect row while its write is in flight (the DOM may have been redrawn). */
+function markBusy(id, on) {
+  const r = document.querySelector(`[data-row="${CSS.escape(id)}"]`);
+  if (!r) return;
+  r.classList.toggle('busy', on);
+  r.querySelectorAll('button,input').forEach((b) => (b.disabled = on));
+}
+/**
+ * The one door for money in. Refuses when nothing would keep the entry (canWrite), and
+ * allows one write per loan at a time, so a double tap or a second click while a question
+ * is open cannot record twice.
+ */
 async function recordPayment(l, d, a, mode, note) {
+  const w = canWrite();
+  if (!w.ok) {
+    toast(w.why);
+    return null;
+  }
+  if (INFLIGHT.has(l.id)) return null;
+  INFLIGHT.add(l.id);
+  markBusy(l.id, true);
+  try {
+    return await recordChecked(l, d, a, mode, note);
+  } finally {
+    INFLIGHT.delete(l.id);
+    markBusy(l.id, false);
+  }
+}
+async function recordChecked(l, d, a, mode, note) {
   const ck = checkPayment(l, d, a, today());
   if (ck.errors.length) {
     toast(ck.errors[0].msg);
@@ -84,10 +113,11 @@ async function askCorrect(id, pid) {
     choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Save correction', cls: 'p', check: true }],
   });
   if (!r) return;
-  const a = toPaise(r.v.a);
+  const pa = parseAmount(r.v.a);
   const d = r.v.d;
   if (!isISODate(d) || d > today()) return toast('Choose a valid date, not in the future.');
-  if (!a || a <= 0) return toast('Enter an amount above zero.');
+  if (!pa.ok) return toast(pa.msg);
+  const a = pa.paise;
   if (d === p.d && a === p.a) return toast('Nothing changed.');
   const now = Date.now();
   voidPayment(l, pid, `Corrected: ${r.v.why}`, now);
@@ -101,7 +131,8 @@ async function askCorrect(id, pid) {
 /* ---------- loans ---------- */
 function saveLoan(id) {
   const g = (k) => $('#f_' + k).value;
-  const principal = toPaise(g('pr'));
+  const pp = parseAmount(g('pr'));
+  const principal = pp.ok ? pp.paise : null;
   const o = {
     no: cleanLine(g('no'), 30),
     name: cleanLine(g('name'), 80),
@@ -173,7 +204,45 @@ async function quickCollect(id) {
     choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'close', label: `Close loan (${money(c.out)})` }, { k: 'go', label: 'Record', cls: 'p', check: true }],
   });
   if (!r) return;
-  const a = r.k === 'close' ? c.out : toPaise(r.v.a);
-  if (!a) return toast('Enter an amount above zero.');
-  await recordPayment(l, today(), a, U.mode, r.v.n);
+  if (r.k === 'close') return askSettle(id, today());
+  const pa = parseAmount(r.v.a);
+  if (!pa.ok) return toast(pa.msg);
+  await recordPayment(l, today(), pa.paise, U.mode, r.v.n);
+}
+
+/* ---------- Collect row menu: remark, custom amount, settle ---------- */
+async function askAmount(id, focusRemark) {
+  const l = findLoan(id);
+  if (!l) return;
+  const c = calc(l, O());
+  const amt = { id: 'a', label: 'Amount (₹)', value: toRupeeText(Math.min(c.usual, c.out) || c.usual), required: true };
+  const note = { id: 'n', label: focusRemark ? 'Remark' : 'Remark (optional)', placeholder: 'e.g. paid by son, part payment', required: !!focusRemark };
+  const r = await ask({
+    title: `${focusRemark ? 'Collect with a remark' : 'Custom amount'} · ${l.name} #${l.no}`,
+    body: `Balance <b>${money(c.out)}</b> · usual ${money(c.usual)} · ${esc(MODE_LABEL[U.mode])} on ${fmtLong(U.cd)}.`,
+    fields: focusRemark ? [note, amt] : [amt, note],
+    choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Collect', cls: 'p', check: true }],
+  });
+  if (!r) return;
+  const pa = parseAmount(r.v.a);
+  if (!pa.ok) return toast(pa.msg);
+  await recordPayment(l, U.cd, pa.paise, U.mode, r.v.n);
+}
+/** Close / settle: shows exactly what is left and records that amount, behind a confirmation. */
+async function askSettle(id, day) {
+  const l = findLoan(id);
+  if (!l) return;
+  const c = calc(l, O());
+  const d = day || U.cd;
+  if (c.closed) return toast('This loan is already fully paid.');
+  const r = await ask({
+    title: `Settle ${l.name} #${l.no}?`,
+    body: `<dl class="settle"><dt>Loan amount</dt><dd class="num">${money(l.principal)}</dd><dt>Collected so far · ${c.count} payment${c.count === 1 ? '' : 's'}</dt><dd class="num">${money(c.paid)}</dd><dt>Last payment</dt><dd>${c.last ? fmtDMY(c.last) : 'never'}</dd><dt class="tot">Remaining balance to collect</dt><dd class="tot num">${money(c.out)}</dd></dl>Records <b>${money(c.out)}</b> as ${esc(MODE_LABEL[U.mode])} on ${fmtLong(d)}. The loan then shows as closed.`,
+    fields: [{ id: 'n', label: 'Remark (optional)', placeholder: 'e.g. settled in full', value: 'Settled in full' }],
+    choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: `Settle ${money(c.out)}`, cls: 'p' }],
+  });
+  if (!r) return;
+  const now = calc(findLoan(id) || l, O());
+  if (now.out !== c.out) return toast('The balance changed while this was open. Nothing was recorded; try again.');
+  await recordPayment(l, d, c.out, U.mode, r.v.n);
 }
