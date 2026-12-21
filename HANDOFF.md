@@ -32,8 +32,8 @@
 >   prototype-pollution guards, PIN auto-lock 15 min; new brand mark and dark UI, Collect grid with ⋯ menu and
 >   settle dialog, one-row filter bar. Findings C1–C12 in `apps/loan-desk/AUDIT_REPORT.md` §7
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
->   sandbox, so unverified by the agent. The developer's screenshot (2026-12-16) shows GitHub's
->   "There isn't a GitHub Pages site here" 404: nothing has been deployed yet. See debt #33)
+>   sandbox, so unverified by the agent. Pages was never enabled until 2026-12-21; first green deploy
+>   is run 50738258617 (`2856295`). The workflow now deploys on every push that touches `apps/loan-desk`)
 
 **Phase:** Steps 1–2 done. Step 3 (loan engine + sync) done for ledger, borrower and loan rows. The core field
 flow of Step 5 is usable in the browser preview: create a borrower and loan, list loans, collect, see the
@@ -305,7 +305,7 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
     workbook, so a second device or a fresh import starts without them until "Merge as …" is pressed again.
 32. **Loan Desk Tamil UI.** The Loan Desk is English only; the `en.json`/`ta.json` parity rule applies to
     `apps/mobile`, not to this page.
-33. **Loan Desk Pages site returns GitHub's 404** "There isn't a GitHub Pages site here" (developer screenshot,
+33. ~~**Loan Desk Pages site returns GitHub's 404**~~ **Fixed 2026-12-21:** first deploy green (run 50738258617). "There isn't a GitHub Pages site here" (developer screenshot,
     2026-12-16): no deployment has succeeded. The workflow now builds with plain Node (no `npm ci`), runs
     `configure-pages` for a clear error, and deploys on push. The first run failed at `configure-pages`
     ("Get Pages site failed: Not Found", read from the check-run annotations); the developer then switched Pages

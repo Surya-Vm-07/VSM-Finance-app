@@ -34,7 +34,14 @@ green on three consecutive runs; one-off ESLint 9 `recommended` over `src/core` 
 clean; screenshots of all five views on desktop and Pixel 7 with fake data, device time zone set to
 Los Angeles (IST date shown correctly), no console errors.
 
-**Open:** the developer's "something is broken" report on the Pages site is still undiagnosed (no details);
+**Pages (2026-12-16 → 12-21):** the "something is broken" report was GitHub's 404 "There isn't a GitHub Pages site
+here": Pages had never been enabled, so nothing was ever published (`configure-pages`: "Get Pages site failed: Not
+Found"). The workflow now builds with plain Node (no `npm ci`), deploys on push and uses the Node 24 action majors;
+the developer enabled Pages; run 50738258617 (`2856295`) built and deployed green with no annotations. The build
+was checked under the `/VSM-Finance-app/` subpath on a Pixel 7 profile: service worker scope, manifest icons,
+Inter loaded, offline reload, no errors.
+
+**Open:**
 area aliases are per device (debt #31); Phases 4–5 of the 2026-12-11 brief were never received.
 
 ---
