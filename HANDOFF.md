@@ -307,8 +307,10 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
     `apps/mobile`, not to this page.
 33. **Loan Desk Pages site returns GitHub's 404** "There isn't a GitHub Pages site here" (developer screenshot,
     2026-12-16): no deployment has succeeded. The workflow now builds with plain Node (no `npm ci`), runs
-    `configure-pages` for a clear error, and deploys on push. Still to confirm by the developer: Settings → Pages
-    source is "GitHub Actions", and the latest run is green (the agent cannot read Actions or Pages through its proxy).
+    `configure-pages` for a clear error, and deploys on push. The first run failed at `configure-pages`
+    ("Get Pages site failed: Not Found", read from the check-run annotations); the developer then switched Pages
+    on (`has_pages: true`, 2026-12-21). Actions bumped to their Node 24 majors. The agent can read run results
+    through `commits/{sha}/check-runs` but cannot fetch github.io, so the live page itself is checked by the developer.
 30. **Loan Desk "expected today"** is Σ min(usual installment, balance at the start of the day) over active loans, 0 on Sunday when Sundays are skipped. It is an estimate from payment habit, not a contracted schedule (see #28).
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
