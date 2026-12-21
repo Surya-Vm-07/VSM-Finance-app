@@ -18,7 +18,7 @@ function waOpen(l, msg, kind) {
     toast(l.phone ? `The number for ${l.name} looks invalid. Edit it first.` : `No WhatsApp number for ${l.name}. Add one first.`);
     return false;
   }
-  const w = window.open(waUrl(l.phone, msg), '_blank');
+  const w = openOut(waUrl(l.phone, msg));
   if (!w) {
     toast('Pop-up blocked. Allow pop-ups for this page, then try again.');
     return false;
@@ -36,7 +36,9 @@ function waOpen(l, msg, kind) {
 function fill(l, c) {
   const m = { name: l.name, no: l.no, biz: S.settings.biz, bal: money(c.out), emi: money(c.usual), last: c.last ? fmtDMY(c.last) : 'not yet', total: money(l.principal), paid: money(c.paid) };
   // A loan never paid: the stock wording "last payment was on {last}" would read "was on not yet".
-  const tpl = c.last ? S.settings.tpl : S.settings.tpl.replace(/last payment was on \{last\}/g, 'no payment has been made yet');
+  const tpl = c.last ? S.settings.tpl : S.settings.tpl
+    .replace(/(?:your )?last payment was on \{last\}/gi, 'no payment has been made yet')
+    .replace(/கடைசியாக \{last\} அன்று செலுத்தியுள்ளீர்கள்\./g, 'இதுவரை எந்த தவணையும் செலுத்தப்படவில்லை.');
   return tpl.replace(/\{(\w+)\}/g, (a, k) => (Object.prototype.hasOwnProperty.call(m, k) ? m[k] : a));
 }
 function stmt(l) {

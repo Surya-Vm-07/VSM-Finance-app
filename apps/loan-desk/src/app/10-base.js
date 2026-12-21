@@ -22,6 +22,24 @@ const BACKUPS = 20;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const money = (p) => formatINR(p);
+/** Opens WhatsApp in a new tab without handing that tab a reference back to this page. */
+function openOut(url) {
+  const w = window.open(url, '_blank');
+  if (w) {
+    try {
+      w.opener = null;
+    } catch {
+      /* already detached */
+    }
+  }
+  return w;
+}
+/** Newest moment anything was recorded; a phone clock behind it would back-date new entries. */
+function lastRecordedAt() {
+  let m = 0;
+  for (const l of S.loans) for (const p of l.pays) if (p.at > m) m = p.at;
+  return m;
+}
 /** Today in India (Asia/Kolkata), whatever the device's own time zone. */
 const today = () => istISO();
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -103,7 +121,6 @@ const stGet = (k) => {
   try {
     return localStorage.getItem(k);
   } catch {
-    storeOk = false;
     return MEM[k] ?? null;
   }
 };
@@ -112,7 +129,6 @@ function stPut(k, v) {
     localStorage.setItem(k, v);
     return true;
   } catch {
-    storeOk = false;
     MEM[k] = v;
     return false;
   }
@@ -129,15 +145,61 @@ function loadState() {
   }
   return cleanState({ loans: [] });
 }
-// v2 data stays under its old key untouched, as a fallback copy, until v3 has been saved.
+/*
+ * Storage. IndexedDB holds the book (hundreds of MB available); localStorage keeps a second copy while it
+ * fits (about 5 MB, roughly a year of daily collection on 100 loans). Every save stamps a revision that only
+ * goes up, and the app opens whichever copy is newer, so a full or stale localStorage can never win.
+ * v2 data stays under its old key untouched, as a fallback copy, until v3 has been saved.
+ */
 let S = loadState();
+let revHigh = S.rev || 0;
 locked = !!S.sec;
 let saveWarned = false;
+let lsFull = false;
+let idbOk = null;
+let idbNext = null;
+let idbQ = Promise.resolve();
+function storageLost() {
+  storeOk = false;
+  if (saveWarned) return;
+  saveWarned = true;
+  setTimeout(() => {
+    toast('This browser is not saving data. Changes live only until you close this page. Download a backup now.');
+    render();
+  }, 50);
+}
+async function flushIdb() {
+  if (idbNext === null) return;
+  const j = idbNext;
+  idbNext = null;
+  idbOk = !!(await idb('k', 'readwrite', (s) => s.put(j, 'state')));
+  if (!idbOk && lsFull) storageLost();
+}
 function save() {
+  revHigh = Math.max(revHigh, S.rev || 0) + 1;
+  S.rev = revHigh;
   const { legacyAudit, ...rest } = S;
-  if (!stPut(KEY, JSON.stringify(legacyAudit && legacyAudit.length ? S : rest)) && !saveWarned) {
-    saveWarned = true;
-    setTimeout(() => toast('Browser storage is blocked here. Changes live only until you close this page. Download a backup.'), 50);
+  const json = JSON.stringify(legacyAudit && legacyAudit.length ? S : rest);
+  if (!lsFull && !stPut(KEY, json)) lsFull = true;
+  idbNext = json;
+  idbQ = idbQ.then(flushIdb);
+  if (lsFull && idbOk === false) storageLost();
+}
+/** Boot: IndexedDB's copy replaces the localStorage one when it is newer. */
+async function loadSaved() {
+  const j = await idb('k', 'readonly', (s) => s.get('state'));
+  if (typeof j !== 'string') return;
+  let s = null;
+  try {
+    s = cleanState(JSON.parse(j));
+  } catch {
+    return;
+  }
+  if (!s) return;
+  revHigh = Math.max(revHigh, s.rev || 0);
+  if ((s.rev || 0) > (S.rev || 0)) {
+    S = s;
+    locked = !!S.sec;
   }
 }
 const O = () => ({ today: today(), skipSun: S.settings.skipSun, gap: S.settings.gap });

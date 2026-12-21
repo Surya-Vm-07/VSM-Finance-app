@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { parseAmount } from '../src/core/money.js';
 import { istClock, istISO, stamp } from '../src/core/dates.js';
 import { areaCounts, areaName, areaVariants, cleanAliases, cleanArea, looseKey } from '../src/core/areas.js';
-import { MAX_XLSX, applyToWorkbook, checkXlsxBytes, checkXlsxFile, formulaSafe, fromFormulaSafe, parseWorkbook } from '../src/core/excel.js';
+import { MAX_ENTRIES, MAX_INFLATED, MAX_XLSX, applyToWorkbook, checkXlsxBytes, checkXlsxFile, formulaSafe, fromFormulaSafe, parseWorkbook } from '../src/core/excel.js';
 import { pendingEntries } from '../src/core/merge.js';
 import { checkPayment, cleanLoan } from '../src/core/model.js';
 import { cleanSettings, cleanState } from '../src/core/state.js';
@@ -183,9 +183,56 @@ describe('workbook file checks run before any parsing', () => {
     expect(checkXlsxFile(f)).toMatch(re);
   });
   it('requires the ZIP signature every real .xlsx starts with', () => {
-    expect(checkXlsxBytes(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0]).buffer)).toBe('');
     expect(checkXlsxBytes(new TextEncoder().encode('<html><script>').buffer)).toMatch(/not a real/);
+    expect(checkXlsxBytes(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0]).buffer)).toMatch(/not a real/);
     expect(checkXlsxBytes(new Uint8Array([0x50, 0x4b]).buffer)).toMatch(/not a real/);
     expect(checkXlsxBytes(new ArrayBuffer(0))).toMatch(/not a real/);
+  });
+
+  /** A ZIP that is only a central directory: what a zip bomb's listing looks like to the check. */
+  const fakeZip = (entries: { name: string; unpacked: number }[], trimEnd = 0) => {
+    const enc = new TextEncoder();
+    const local = new Uint8Array(30); // a local header's worth of bytes, so offsets look real
+    new DataView(local.buffer).setUint32(0, 0x04034b50, true);
+    const cds = entries.map((x) => {
+      const nm = enc.encode(x.name);
+      const b = new Uint8Array(46 + nm.length);
+      const d = new DataView(b.buffer);
+      d.setUint32(0, 0x02014b50, true);
+      d.setUint32(20, 1000, true); // packed size
+      d.setUint32(24, x.unpacked >>> 0, true);
+      d.setUint16(28, nm.length, true);
+      b.set(nm, 46);
+      return b;
+    });
+    const cdSize = cds.reduce((t, b) => t + b.length, 0);
+    const end = new Uint8Array(22);
+    const ed = new DataView(end.buffer);
+    ed.setUint32(0, 0x06054b50, true);
+    ed.setUint16(8, entries.length, true);
+    ed.setUint16(10, entries.length, true);
+    ed.setUint32(12, cdSize, true);
+    ed.setUint32(16, local.length, true);
+    const all = new Uint8Array(local.length + cdSize + end.length);
+    let o = 0;
+    for (const b of [local, ...cds, end]) {
+      all.set(b, o);
+      o += b.length;
+    }
+    return all.slice(0, all.length - trimEnd).buffer;
+  };
+  it('reads the ZIP directory: a real workbook passes, a zip bomb or a cut-off file does not', async () => {
+    const wb = new (loadExcelJS().Workbook)();
+    wb.addWorksheet('101').getCell('A1').value = 'No';
+    const real = new Uint8Array(await wb.xlsx.writeBuffer());
+    expect(checkXlsxBytes(real)).toBe('');
+    expect(checkXlsxBytes(real.buffer)).toBe('');
+    expect(checkXlsxBytes(real.slice(0, real.length - 10))).toMatch(/not a real/);
+    expect(checkXlsxBytes(fakeZip([{ name: 'xl/workbook.xml', unpacked: 4000 }]))).toBe('');
+    expect(checkXlsxBytes(fakeZip([{ name: 'xl/a.xml', unpacked: 200e6 }, { name: 'xl/b.xml', unpacked: 60e6 }]))).toMatch(/250 MB/);
+    expect(checkXlsxBytes(fakeZip([{ name: 'xl/a.xml', unpacked: 0xffffffff }]))).toMatch(/250 MB/);
+    expect(checkXlsxBytes(fakeZip(Array.from({ length: MAX_ENTRIES + 1 }, (_, i) => ({ name: `p${i}`, unpacked: 1 }))))).toMatch(/too many parts/);
+    expect(checkXlsxBytes(fakeZip([{ name: 'xl/workbook.xml', unpacked: 4000 }], 5))).toMatch(/not a real/);
+    expect(MAX_INFLATED).toBe(250e6);
   });
 });

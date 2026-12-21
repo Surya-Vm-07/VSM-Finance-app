@@ -7,7 +7,9 @@ lock, and encrypted backups.
 ## Where the data lives
 
 Only on the phone, in the browser storage of the installed app. Nothing is sent anywhere, and the
-published site holds the app only. Because the phone is the only copy:
+published site holds the app only. IndexedDB holds the main copy (with a save counter, so the newest
+copy wins on load); localStorage keeps a second copy while it fits in its ~5 MB. If neither can be
+written, a red banner says so and asks for a backup. Because the phone is the only copy:
 
 - The home screen asks for a backup until you have made one in the last 7 days.
 - **Share Excel** sends your workbook to WhatsApp, Drive or e-mail.
@@ -32,7 +34,8 @@ published site holds the app only. Because the phone is the only copy:
 
 ## Collect and areas
 
-- One row per loan in a fixed grid: borrower and area, balance and status, amount, actions. The amount
+- One row per loan in a fixed grid: loan No. (its own left column, as in Loans, Needs attention, Recent
+  payments and Reminders), borrower and area, balance and status, amount, actions. The amount
   is pre-filled with the usual installment; Enter or **Collect** records it and moves to the next row.
 - The **⋯** menu holds Add remark, Custom amount, **Close / settle loan** and View ledger. Settling shows
   the loan amount, collected so far, the last payment and the remaining balance before anything is recorded.
@@ -52,6 +55,15 @@ published site holds the app only. Because the phone is the only copy:
   ZIP signature before ExcelJS sees it. Header names and restored settings cannot set `__proto__`.
 - Every value shown in the page is escaped; WhatsApp links use `encodeURIComponent` and a digits-only number.
 - The CSP allows only the hashed inline scripts and self-hosted fonts (Inter, OFL, in `vendor/fonts`).
+- One open copy at a time (Web Locks): a second tab or window shows "Already open" instead of the app,
+  because two copies would overwrite each other's payments.
+- The app refuses to run inside a frame (clickjacking), and links it opens get no `window.opener`.
+- Before ExcelJS unpacks a workbook, its ZIP directory is read: more than 20,000 parts, ZIP64, or more
+  than 250 MB unpacked is refused (zip bomb).
+- If the phone's clock is behind the newest saved entry by more than 10 minutes, a banner says so,
+  so entries are not back-dated by accident.
+- The PIN locks the screen. It does not encrypt what the browser stores; use the encrypted backup for
+  copies that leave the phone.
 
 ## Excel safety (Chrome or Edge on a computer, linked file)
 

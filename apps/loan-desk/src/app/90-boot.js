@@ -158,7 +158,7 @@ const A = {
     const out = items().reduce((s, x) => s + x.c.out, 0);
     const msg = `*${S.settings.biz} – Daily summary (${fmtDMY(t)})*\nCollected today: ${money(st.collected)} of ${money(st.expected)} expected (${st.paidLoans} of ${st.active} loans)\nOutstanding: ${money(out)}\nBehind: ${due.length}` +
       (due.length ? `\n${due.slice(0, 15).map((x) => `- ${x.l.name} (#${x.l.no}): ${x.c.missed} days, ${money(x.c.out)}`).join('\n')}` : '');
-    if (!window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank')) toast('Pop-up blocked. Allow pop-ups, then try again.');
+    if (!openOut(`https://wa.me/?text=${encodeURIComponent(msg)}`)) toast('Pop-up blocked. Allow pop-ups, then try again.');
   },
   connect: connectXl,
   reconnect: reconnectXl,
@@ -342,68 +342,107 @@ document.addEventListener('pointerdown', (e) => {
 window.addEventListener('scroll', hideTip, { passive: true });
 
 /* ---------- boot ---------- */
-stPut('loandesk_probe', '1');
-applyTheme();
-if (S.legacyAudit && S.legacyAudit.length) {
-  for (const g of S.legacyAudit) audit('LEGACY', { ts: g.t, note: g.m });
-  S.legacyAudit = [];
+/* A full-screen stop: shown instead of the app, never over live data. */
+function gate(title, text) {
+  const g = $('#gate');
+  $('#gate_h').textContent = title;
+  g.querySelector('p').textContent = text;
+  g.hidden = false;
+  document.querySelector('.app').inert = true;
+  $('#gate_go').onclick = () => location.reload();
 }
-save();
-(async () => {
-  const all = await auditAll();
-  RECENT = all.sort((a, b) => a.at - b.at).slice(-15);
-  if (TAB === 'excel') render();
-})();
-(async () => {
+/* One open copy at a time. Two tabs or windows would each save their own version and the last save would
+   silently drop the other's payments. The first copy holds a Web Lock for its whole life. */
+function oneCopy() {
+  if (!navigator.locks || typeof navigator.locks.request !== 'function') return Promise.resolve(true);
+  return new Promise((res) => {
+    navigator.locks
+      .request('loandesk-open', { ifAvailable: true }, (lock) => {
+        res(!!lock);
+        return lock ? new Promise(() => {}) : undefined;
+      })
+      .catch(() => res(true));
+  });
+}
+/* Browsers without Web Locks: another copy saving shows up as a storage event; stop this one. */
+window.addEventListener('storage', (e) => {
+  if (e.key === KEY && e.newValue !== null) gate('Opened somewhere else', 'Loan Desk saved changes from another tab or window. Reload to continue with the latest data.');
+});
+async function boot() {
+  // Inside another site's frame the page could be used for clickjacking; GitHub Pages cannot send a
+  // frame-ancestors header, so refuse here.
+  let framed = true;
   try {
-    if (navigator.storage && navigator.storage.persist) {
-      persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
-      if (TAB === 'excel') render();
-    }
+    framed = window.top !== window.self;
   } catch {
-    /* unknown */
+    /* cross-origin parent: framed */
   }
-})();
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-  navigator.serviceWorker
-    .register('sw.js')
-    .then((reg) => {
-      reg.addEventListener('updatefound', () => {
-        const w = reg.installing;
-        if (!w) return;
-        w.addEventListener('statechange', () => {
-          if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready. Close and reopen the app to use it.');
+  if (framed) return gate('Open Loan Desk directly', 'For safety, this app does not run inside another page. Open its own address in the browser.');
+  if (!(await oneCopy())) return gate('Already open', 'Loan Desk is open in another tab or window. Use that one, or close it and tap Reload. Two open copies could overwrite each other’s payments.');
+  await loadSaved();
+  applyTheme();
+  if (S.legacyAudit && S.legacyAudit.length) {
+    for (const g of S.legacyAudit) audit('LEGACY', { ts: g.t, note: g.m });
+    S.legacyAudit = [];
+  }
+  save();
+  (async () => {
+    const all = await auditAll();
+    RECENT = all.sort((a, b) => a.at - b.at).slice(-15);
+    if (TAB === 'excel') render();
+  })();
+  (async () => {
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
+        if (TAB === 'excel') render();
+      }
+    } catch {
+      /* unknown */
+    }
+  })();
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker
+      .register('sw.js')
+      .then((reg) => {
+        reg.addEventListener('updatefound', () => {
+          const w = reg.installing;
+          if (!w) return;
+          w.addEventListener('statechange', () => {
+            if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready. Close and reopen the app to use it.');
+          });
         });
-      });
-    })
-    .catch(() => {});
-}
-$('#lgo').onclick = unlock;
-$('#lpin').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') unlock();
-});
-['pointerdown', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => (lastAct = Date.now()), { passive: true, capture: true }));
-setInterval(autoLock, 5000);
-window.addEventListener('beforeunload', (e) => {
-  // Everything is already saved on the phone; warn only while the linked Excel file is behind.
-  if (H && S.xl && S.xl.write && pendingCount() && (busy || xlErr || REVIEW)) {
-    e.preventDefault();
-    e.returnValue = '';
+      })
+      .catch(() => {});
   }
-});
-render();
-(async () => {
-  try {
-    DIR = (await idbGet('dir')) || null;
-    const h = await idbGet('h');
-    if (h && S.xl) {
-      H = h;
-      await chkPerm();
-      render();
-      if (perm.r) tick();
+  $('#lgo').onclick = unlock;
+  $('#lpin').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') unlock();
+  });
+  ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => (lastAct = Date.now()), { passive: true, capture: true }));
+  setInterval(autoLock, 5000);
+  window.addEventListener('beforeunload', (e) => {
+    // Everything is already saved on the phone; warn only while the linked Excel file is behind.
+    if (H && S.xl && S.xl.write && pendingCount() && (busy || xlErr || REVIEW)) {
+      e.preventDefault();
+      e.returnValue = '';
     }
-  } catch {
-    /* no saved handles */
-  }
-  setInterval(tick, 3000);
-})();
+  });
+  render();
+  (async () => {
+    try {
+      DIR = (await idbGet('dir')) || null;
+      const h = await idbGet('h');
+      if (h && S.xl) {
+        H = h;
+        await chkPerm();
+        render();
+        if (perm.r) tick();
+      }
+    } catch {
+      /* no saved handles */
+    }
+    setInterval(tick, 3000);
+  })();
+}
+boot();

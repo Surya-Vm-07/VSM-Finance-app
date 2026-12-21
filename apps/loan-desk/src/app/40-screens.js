@@ -67,17 +67,21 @@ function refresh() {
 }
 
 function xlChip() {
-  if (!S.xl) return `<button class="chip" data-a="tab" data-t="excel"><i></i>Excel not linked</button>`;
-  if (REVIEW) return `<button class="chip warn" data-a="review"><i></i>Excel needs a decision</button>`;
+  // Long label on a computer, short one on a phone (CSS picks): the header stays on one line.
+  const lab = (long, short) => `<span class="cl">${long}</span><span class="cs">${short}</span>`;
+  if (!S.xl) return `<button class="chip" data-a="tab" data-t="excel" aria-label="Excel not linked"><i></i>${lab('Excel not linked', 'Not linked')}</button>`;
+  if (REVIEW) return `<button class="chip warn" data-a="review" aria-label="Excel needs a decision"><i></i>${lab('Excel needs a decision', 'Decide')}</button>`;
   const q = pendingEntries(S);
-  if (xlOffline()) return `<button class="chip warn queue" data-a="syncxl" title="Reconnect and write the queued entries to Excel"><i></i>Excel disconnected${q ? ` · ${q} pending sync` : ''}</button>`;
-  return `<button class="chip ${xlErr ? 'warn' : 'live'}" data-a="tab" data-t="excel"><i></i>${esc(S.xl.name)}${q ? ` · ${q} to save` : ' · synced'}</button>`;
+  if (xlOffline()) return `<button class="chip warn queue" data-a="syncxl" title="Reconnect and write the queued entries to Excel" aria-label="Excel disconnected${q ? `, ${q} pending sync` : ''}"><i></i>${lab(`Excel disconnected${q ? ` · ${q} pending sync` : ''}`, q ? `${q} pending` : 'Offline')}</button>`;
+  return `<button class="chip ${xlErr ? 'warn' : 'live'}" data-a="tab" data-t="excel" aria-label="${esc(S.xl.name)}${q ? `, ${q} to save` : ', synced'}"><i></i>${lab(`${esc(S.xl.name)}${q ? ` · ${q} to save` : ' · synced'}`, q ? `${q} to save` : 'Synced')}</button>`;
 }
 function banners() {
   let h = '';
   const w = canWrite();
   if (!w.ok) h += `<div class="banner crim">${ic('lock')}<span><b>Recording is locked.</b> ${esc(w.why)}</span>${S.xl && FSA ? '<span class="sp"><button class="s p" data-a="syncxl">Reconnect Excel</button></span>' : ''}</div>`;
   else if (!storeOk) h += `<div class="banner crim">${ic('alert')}<span>Browser storage is blocked in this mode. Entries are written straight to the linked Excel file only.</span></div>`;
+  const last = lastRecordedAt();
+  if (last > Date.now() + 10 * 60e3) h += `<div class="banner crim">${ic('alert')}<span><b>This phone's clock is behind.</b> An entry was already saved at ${esc(stamp(last))} IST, later than the time now. Set the date and time to automatic before recording, or new entries get the wrong date.</span></div>`;
   if (xlOffline() && w.ok) {
     const q = pendingEntries(S);
     h += `<div class="banner amb">${ic('sync')}<span><b>Offline queue.</b> Excel is disconnected, so new entries are saved on this device and queued${q ? `: <b>${q} pending sync</b>` : ''}. Nothing is lost.</span><span class="sp"><button class="s p" data-a="syncxl">${ic('sync')}Reconnect &amp; sync to Excel</button></span></div>`;
@@ -92,7 +96,7 @@ function banners() {
 /* --- Home --- */
 function welcome() {
   return `<div class="card" style="max-width:640px"><h2 style="font-size:18px;margin-bottom:6px">Welcome to ${esc(S.settings.biz)}</h2><p class="mut" style="margin-top:0">Your loans live only on this phone. Bring your book in once, then collect every day.</p>
-  <div class="row"><button class="p" data-a="upload">Import Excel workbook</button><button data-a="rs">Restore a backup</button><button data-a="newloan">Add a loan by hand</button></div>
+  <div class="row btns"><button class="p" data-a="upload">Import Excel workbook</button><button data-a="rs">Restore a backup</button><button data-a="newloan">Add a loan by hand</button></div>
   <p class="mut small" style="margin-bottom:0">Excel: one sheet per loan with No, Name, Work, Native, Amount, Date in row 1, the values in row 2, and payments (date, amount) from row 5, the same layout as your current workbook.</p></div>`;
 }
 function bkNudge() {
@@ -131,14 +135,14 @@ function home() {
    <div class="big num">${money(st.collected)} <span class="of">/ ${money(st.expected)} target</span></div>
    <div class="bar" style="margin-top:10px" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Collected against target"><i style="width:${pct}%"></i></div>
    <div class="hero-sub"><span><b>${st.paidLoans} of ${st.active}</b> active loans paid</span><span>${pct}% of target</span>${sunday ? '<span class="mut">Sunday: nothing expected</span>' : ''}</div>
-   <div class="row"><button class="p" data-a="tab" data-t="collect">Collect payments</button><button data-a="summary">${ic('wa')}Send summary</button></div>
+   <div class="row btns"><button class="p" data-a="tab" data-t="collect">Collect payments</button><button data-a="summary">${ic('wa')}Send summary</button></div>
   </section>
   <section class="card" aria-label="Collections, last 30 days"><div class="card-h"><h2>Last 30 days</h2></div>${chart()}</section></div>
   <div class="kpis"><div class="kpi"><span class="lbl">Total lent</span><b class="num">${money(lent)}</b></div><div class="kpi"><span class="lbl">Collected to date</span><b class="num ok">${money(paid)}</b></div><div class="kpi"><span class="lbl">Outstanding</span><b class="num">${money(out)}</b></div><div class="kpi"><span class="lbl">This month</span><b class="num">${money(mo)}</b></div><div class="kpi"><span class="lbl">Active / closed</span><b class="num">${act.length} / ${I.length - act.length}</b></div><div class="kpi"><span class="lbl">Need attention</span><b class="num">${due}</b></div></div>
   ${attention()}
-  <section class="card"><div class="card-h"><h2>Recent payments</h2></div><div class="tw"><table><thead><tr><th>Date</th><th>Borrower</th><th class="hs">Mode</th><th class="r">Amount</th></tr></thead><tbody>${
-    rec.map((r) => `<tr><td>${fmtShort(r.p.d)}</td><td><button class="lnk" data-a="open" data-id="${esc(r.l.id)}">${esc(r.l.name)}</button> <span class="mut">#${esc(r.l.no)}</span></td><td class="mut hs">${MODE_LABEL[r.p.m] || '—'}</td><td class="r num ok">${money(r.p.a)}</td></tr>`).join('') ||
-    '<tr><td colspan="4" class="mut">No payments yet.</td></tr>'
+  <section class="card"><div class="card-h"><h2>Recent payments</h2></div><div class="tw"><table><thead><tr><th class="c-no">No.</th><th>Date</th><th>Borrower</th><th class="hs">Mode</th><th class="r">Amount</th></tr></thead><tbody>${
+    rec.map((r) => `<tr><td class="c-no">${sno(r.l)}</td><td>${fmtShort(r.p.d)}</td><td><button class="lnk" data-a="open" data-id="${esc(r.l.id)}">${esc(r.l.name)}</button></td><td class="mut hs">${MODE_LABEL[r.p.m] || '—'}</td><td class="r num ok">${money(r.p.a)}</td></tr>`).join('') ||
+    '<tr><td colspan="5" class="mut">No payments yet.</td></tr>'
   }</tbody></table></div></section>`;
 }
 
@@ -223,10 +227,13 @@ function attention() {
   const opt = (v, t) => `<option value="${v}" ${U.asort === v ? 'selected' : ''}>${t}</option>`;
   return `<section class="card"><div class="card-h"><h2>Needs attention</h2><span class="pill">${all.length}</span><span class="mut small">${S.settings.gap}+ collection days without a payment</span><button class="s g sp" data-a="tab" data-t="remind">All reminders</button></div>
   ${all.length ? `<div class="tbar"><label class="search grow">${ic('search')}<input id="aq" type="search" placeholder="Search name, #loan or area" value="${esc(U.aq)}" aria-label="Search needs attention"></label>${areaDD('attention', all, U.aarea)}<select id="asort" aria-label="Sort">${opt('overdue', 'Most overdue')}${opt('balance', 'Highest balance')}${opt('area', 'Area')}${opt('last', 'Last paid')}</select></div>` : ''}
-  ${!all.length ? '<div class="empty"><b>Nobody is behind</b>Loans show up here after ' + S.settings.gap + ' collection days without a payment.</div>' : !list.length ? '<div class="empty">No matches.</div>' : `<div class="tw"><table class="att"><thead><tr><th>Borrower</th><th>Area</th><th>Overdue</th><th class="r">Balance</th><th>Last paid</th><th class="r"><span class="mut">Actions</span></th></tr></thead><tbody>${list
-    .map(({ l, c }) => `<tr><td><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}</td><td class="c-area">${esc(area(l)) || '<span class="mut">—</span>'}</td><td><span class="pill ${c.sev}">${c.missed} days</span></td><td class="r num" style="font-weight:650">${money(c.out)}</td><td class="c-last">${c.last ? fmtShort(c.last) : '<span class="mut">never</span>'}</td><td class="acts"><div class="row"><button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button><button class="s p" data-a="qcollect" data-id="${esc(l.id)}">Collect</button><button class="ic g" data-a="open" data-id="${esc(l.id)}" title="Open ledger" aria-label="Open ${esc(l.name)}">${ic('open')}</button></div></td></tr>`)
+  ${!all.length ? '<div class="empty"><b>Nobody is behind</b>Loans show up here after ' + S.settings.gap + ' collection days without a payment.</div>' : !list.length ? '<div class="empty">No matches.</div>' : `<div class="tw"><table class="att"><thead><tr><th class="c-no">No.</th><th>Borrower</th><th>Area</th><th>Overdue</th><th class="r">Balance</th><th>Last paid</th><th class="r"><span class="mut">Actions</span></th></tr></thead><tbody>${list
+    .map(({ l, c }) => `<tr><td class="c-no">${sno(l)}</td><td><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}</td><td class="c-area">${esc(area(l)) || '<span class="mut">—</span>'}</td><td><span class="pill ${c.sev}">${c.missed} days</span></td><td class="r num" style="font-weight:650">${money(c.out)}</td><td class="c-last">${c.last ? fmtShort(c.last) : '<span class="mut">never</span>'}</td><td class="acts"><div class="row"><button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button><button class="s p" data-a="qcollect" data-id="${esc(l.id)}">Collect</button><button class="ic g" data-a="open" data-id="${esc(l.id)}" title="Open ledger" aria-label="Open ${esc(l.name)}">${ic('open')}</button></div></td></tr>`)
     .join('')}</tbody></table></div>`}</section>`;
 }
+
+/* The loan number, shown in its own left column like a serial number. */
+const sno = (l) => `<span class="sno num" title="Loan no ${esc(l.no)}">${esc(l.no)}</span>`;
 
 /* --- Loans --- */
 function status(c) {
@@ -238,7 +245,7 @@ function status(c) {
 }
 function loanRow(l, c, multi) {
   const pct = Math.min(100, Math.floor((c.paid * 100) / l.principal));
-  return `<div class="loan"><div><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}<div class="sub">${esc([l.work, area(l)].filter(Boolean).join(' · '))}</div><div class="mob num">Balance <b>${money(c.out)}</b> ${status(c)}</div></div>
+  return `<div class="loan"><div class="nocol">${sno(l)}</div><div><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}<div class="sub">${esc([l.work, area(l)].filter(Boolean).join(' · '))}</div><div class="mob num">Balance <b>${money(c.out)}</b> ${status(c)}</div></div>
   <div class="hide num"><span class="lbl">Balance</span><br><b>${money(c.out)}</b></div><div class="hide"><div class="bar" style="margin-bottom:4px"><i style="width:${pct}%"></i></div><span class="sub">${pct}% of ${money(l.principal)}</span></div>
   <div class="hide">${status(c)}<div class="sub">last ${c.last ? fmtShort(c.last) : 'never'}</div></div>
   <div class="row" style="gap:4px">${c.closed ? '' : `<button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button>`}<button class="s" data-a="open" data-id="${esc(l.id)}">Open</button></div></div>`;
@@ -275,7 +282,7 @@ function collectRowHtml({ l, c }, d, multi) {
   const ps = livePays(l).filter((p) => p.d === d);
   const paid = ps.reduce((t, x) => t + x.a, 0);
   const id = esc(l.id);
-  const who = `<div class="who"><button class="lnk" data-a="open" data-id="${id}" title="${esc(l.name)}">${esc(l.name)}</button> <span class="mut">#${esc(l.no)}</span>${multiBadge(l, multi)}<div class="sub">${esc(area(l) || 'No area')}</div></div>`;
+  const who = `<div class="nocol">${sno(l)}</div><div class="who"><button class="lnk" data-a="open" data-id="${id}" title="${esc(l.name)}">${esc(l.name)}</button>${multiBadge(l, multi)}<div class="sub">${esc(area(l) || 'No area')}</div></div>`;
   const bal = `<div class="bal num">${money(c.out)}<div class="sub">${behind(c)}</div></div>`;
   const more = (kind) => `<button class="ic g" data-a="cmenu" data-id="${id}" data-kind="${kind}" aria-label="More actions for ${esc(l.name)}" aria-haspopup="menu" aria-expanded="false">${ic('more')}</button>`;
   const busyCls = INFLIGHT.has(l.id) ? ' busy' : '';
@@ -297,7 +304,7 @@ function collect() {
   return `<section class="card" aria-label="Filters">
   <div class="fbar"><label class="search">${ic('search')}<input id="cq" type="search" placeholder="Search name, #loan or area" value="${esc(U.cq)}" aria-label="Search borrowers"></label>${areaDD('collect', base, U.carea) || '<span></span>'}<div class="seg" role="group" aria-label="Payment mode">${seg}</div><input class="datein" type="date" id="cd" value="${d}" max="${today()}" aria-label="Collection date"></div>
   <div class="strip"><div><span class="lbl">Collected ${d === today() ? 'today' : `on ${fmtShort(d)}`}</span><div class="money ok">${money(st.collected)} <span class="mut small">/ ${money(st.expected)} expected</span></div></div><div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Collected against expected"><i style="width:${pct}%"></i></div><span class="mut small">${st.paidLoans} of ${st.active} loans · ${st.payments} payment${st.payments === 1 ? '' : 's'}</span>${q ? `<button class="pill mid" data-a="syncxl" style="border:0;cursor:pointer">${ic('sync')}${q} pending sync</button>` : ''}</div></section>
-  <section class="card cgrid" style="padding:0;overflow:hidden" aria-label="Borrowers"><div class="chead"><span>Borrower &amp; area</span><span>Balance &amp; status</span><span style="text-align:right">Amount</span><span></span></div><div id="clist">${I.length ? I.map((x) => collectRowHtml(x, d, multi)).join('') : `<div class="empty">${base.length ? 'No matches.' : 'No active loans on this date.'}</div>`}</div></section>
+  <section class="card cgrid" style="padding:0;overflow:hidden" aria-label="Borrowers"><div class="chead"><span>No.</span><span>Borrower &amp; area</span><span>Balance &amp; status</span><span style="text-align:right">Amount</span><span></span></div><div id="clist">${I.length ? I.map((x) => collectRowHtml(x, d, multi)).join('') : `<div class="empty">${base.length ? 'No matches.' : 'No active loans on this date.'}</div>`}</div></section>
   <p class="mut small">The amount is filled with the usual installment. Change it if needed, then press Enter or Collect; the cursor moves to the next borrower. The ⋯ menu has a remark, a custom amount, settling the loan and its ledger. Every entry can be undone for 10 seconds and voided later with a reason.</p>`;
 }
 function collectMenuHtml(l, kind) {
@@ -316,9 +323,9 @@ function remind() {
   ${rows.length ? rows.map(({ l, c }) => {
     const sent = S.log.filter((g) => g.id === l.id).slice(-1)[0];
     const ok = validPhone(l.phone);
-    return `<div class="card"><div class="row"><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button><span class="mut">#${esc(l.no)}</span><span class="pill ${c.sev}">${c.missed} days</span><span class="num mut small">Balance ${money(c.out)} · last paid ${c.last ? fmtDMY(c.last) : 'never'}</span>
-    <span class="sp row" style="gap:6px"><button class="w" data-a="remind" data-id="${esc(l.id)}" ${ok ? '' : 'disabled'}>${ic('wa')}WhatsApp</button>${ok ? `<a class="btn" href="tel:+${waNum(l.phone)}">${ic('phone')}Call</a>` : `<button data-a="edit" data-id="${esc(l.id)}">Add number</button>`}<button class="g" data-a="copy" data-id="${esc(l.id)}">Copy</button></span></div><div class="msg">${esc(fill(l, c))}</div>${sent ? `<div class="ok small" style="margin-top:4px">Last sent ${fmtDMY(sent.date)} via ${esc(sent.ch)}</div>` : ''}</div>`;
-  }).join('') + `<div class="row"><button class="p" data-a="queue">Send to all, one by one</button><button data-a="copyall">Copy all messages</button></div>` : '<div class="card empty"><b>Nobody is behind right now</b>Good.</div>'}`;
+    return `<div class="card rem"><div class="row">${sno(l)}<button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button><span class="pill ${c.sev}">${c.missed} days</span><span class="num mut small">Balance ${money(c.out)} · last paid ${c.last ? fmtDMY(c.last) : 'never'}</span>
+    <span class="sp row racts" style="gap:6px"><button class="w" data-a="remind" data-id="${esc(l.id)}" ${ok ? '' : 'disabled'}>${ic('wa')}WhatsApp</button>${ok ? `<a class="btn" href="tel:+${waNum(l.phone)}">${ic('phone')}Call</a>` : `<button data-a="edit" data-id="${esc(l.id)}">Add number</button>`}<button class="g" data-a="copy" data-id="${esc(l.id)}">Copy</button></span></div><div class="msg">${esc(fill(l, c))}</div>${sent ? `<div class="ok small" style="margin-top:4px">Last sent ${fmtDMY(sent.date)} via ${esc(sent.ch)}</div>` : ''}</div>`;
+  }).join('') + `<div class="row btns"><button class="p" data-a="queue">Send to all, one by one</button><button data-a="copyall">Copy all messages</button></div>` : '<div class="card empty"><b>Nobody is behind right now</b>Good.</div>'}`;
 }
 
 /* --- Excel & settings --- */
@@ -329,22 +336,22 @@ function excel() {
   return `<div class="col2"><div>
   <section class="card"><h2>Excel link</h2><p class="mut" style="margin-top:0">${x ? `Linked to <b>${esc(x.name)}</b>${x.at ? `. Last sync ${stamp(Date.parse(x.at))} IST` : ''}. Save in Excel and this page updates within seconds; changes made here are written back after a backup is taken.` : FSA ? 'Link your Excel file so this page updates every time you save it, and edits here go back into the file.' : 'This browser cannot link files live (Android and Safari cannot). After each Excel change, press Upload Excel. To get app changes back into Excel, use Share Excel or Download Excel.'}</p>
    ${xlErr ? `<div class="banner amb">${ic('alert')}${esc(xlErr)}</div>` : ''}
-   <div class="row">${FSA ? `<button class="p" data-a="connect">${x ? 'Link a different file' : 'Link Excel file'}</button>` : ''}${H && !perm.r ? '<button class="p" data-a="reconnect">Reconnect</button>' : ''}<button ${FSA ? '' : 'class="p"'} data-a="upload">Upload Excel</button><button data-a="dlxl">Download Excel</button>${navigator.share ? '<button data-a="sharexl">Share Excel</button>' : ''}${x ? '<button data-a="pullnow">Sync now</button><button class="d g" data-a="disc">Unlink</button>' : ''}</div>
+   <div class="row btns">${FSA ? `<button class="p" data-a="connect">${x ? 'Link a different file' : 'Link Excel file'}</button>` : ''}${H && !perm.r ? '<button class="p" data-a="reconnect">Reconnect</button>' : ''}<button ${FSA ? '' : 'class="p"'} data-a="upload">Upload Excel</button><button data-a="dlxl">Download Excel</button>${navigator.share ? '<button data-a="sharexl">Share Excel</button>' : ''}${x ? '<button data-a="pullnow">Sync now</button><button class="d g" data-a="disc">Unlink</button>' : ''}</div>
    ${x ? `<label style="margin-top:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;min-height:0" id="s_write" ${x.write ? 'checked' : ''}> Write changes made in the app back into the Excel file</label>` : ''}
    <p class="mut small" style="margin-bottom:0">${p ? `<b>${p}</b> entr${p === 1 ? 'y' : 'ies'} waiting to reach Excel${xlOffline() ? ' (offline queue, kept on this device)' : ''}.` : 'Excel is up to date with the app.'}${REVIEW ? ' Paused: <button class="s" data-a="review">review Excel changes</button>' : ''}</p>
    ${parseNotes.length ? `<details style="margin-top:10px"><summary class="small">${parseNotes.length} note${parseNotes.length > 1 ? 's' : ''} from the last Excel read</summary><div class="msg">${esc(parseNotes.slice(0, 200).join('\n'))}</div></details>` : ''}</section>
   <section class="card"><h2>Excel backups</h2><p class="mut small" style="margin-top:0">Before every write to Excel the current file is copied as <span class="num">VSM_Finance_YYYY-MM-DD_HH-mm-ss.xlsx</span>. The newest ${BACKUPS} are kept in this browser${DIR ? ` and in the folder “${esc(DIR.name)}”` : ''}.</p>
    ${dirErr ? `<div class="banner amb">${ic('alert')}${esc(dirErr)} <button class="s" data-a="bkdirok">Allow</button></div>` : ''}
    <div id="bklist" class="small mut">Loading…</div>
-   <div class="row" style="margin-top:10px">${typeof window.showDirectoryPicker === 'function' ? `<button data-a="bkdir">${DIR ? 'Change backups folder' : 'Also save backups to a folder'}</button>` : ''}</div></section>
-  <section class="card"><h2>Data check</h2><div id="integ">${integSummary()}</div><div class="row" style="margin-top:10px"><button data-a="integ">Run check</button></div></section>
+   <div class="row btns" style="margin-top:10px">${typeof window.showDirectoryPicker === 'function' ? `<button data-a="bkdir">${DIR ? 'Change backups folder' : 'Also save backups to a folder'}</button>` : ''}</div></section>
+  <section class="card"><h2>Data check</h2><div id="integ">${integSummary()}</div><div class="row btns" style="margin-top:10px"><button data-a="integ">Run check</button></div></section>
   ${areaPanel()}
   <section class="card"><h2>Backup and export</h2><p class="mut small" style="margin-top:0">Last backup: ${S.bk ? `${stamp(S.bk)} IST` : 'never'}. Storage: ${persisted === true ? 'kept by the phone (will not be cleared automatically)' : persisted === false ? 'the browser may clear it if the phone runs low on space; install the app and keep backups' : 'unknown'}.</p>
-   <div class="row"><button class="p" data-a="bkenc">Encrypted backup</button><button data-a="bk">Plain backup (.json)</button><button data-a="rs">Restore backup</button><button data-a="csv">Export loans (CSV)</button></div><p class="mut small" style="margin-bottom:0">Plain backups and CSV files contain borrower names, phone numbers and balances. Keep them private.</p></section>
+   <div class="row btns"><button class="p" data-a="bkenc">Encrypted backup</button><button data-a="bk">Plain backup (.json)</button><button data-a="rs">Restore backup</button><button data-a="csv">Export loans (CSV)</button></div><p class="mut small" style="margin-bottom:0">Plain backups and CSV files contain borrower names, phone numbers and balances. Keep them private.</p></section>
   </div><div>
   <section class="card"><h2>Settings</h2><div class="f"><label>Business name<input id="s_biz" maxlength="60" value="${esc(s.biz)}"></label><label>Country code<input id="s_cc" inputmode="numeric" value="${esc(s.cc)}"></label><label>Remind after this many days without payment<input id="s_gap" type="number" min="1" max="60" value="${s.gap}"></label><label>Appearance<select id="s_theme">${opt(s.theme, [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match phone / computer']])}</select></label><label style="display:flex;gap:8px;align-items:center;margin-top:20px"><input type="checkbox" style="width:auto;min-height:0" id="s_sun" ${s.skipSun ? 'checked' : ''}>Do not count Sundays</label></div>
-   <label style="margin-top:12px">Reminder message. Use {name} {no} {biz} {bal} {emi} {last} {paid} {total}<textarea id="s_tpl" rows="4" maxlength="1000">${esc(s.tpl)}</textarea></label><div class="row" style="margin-top:10px"><button class="p" data-a="saveset">Save settings</button><button data-a="tplen">Use English message</button><button data-a="tplta">Use Tamil message</button></div></section>
-  <section class="card"><h2>Security</h2>${!crypto.subtle ? '<p class="mut">PIN lock and encryption need a secure page. They are not available in this mode.</p>' : S.sec ? `<p class="ok" style="margin-top:0">PIN lock is on.</p><div class="row"><button data-a="locknow">Lock now</button><button data-a="pinchg">Change PIN</button><button class="d" data-a="pinrm">Remove PIN</button></div><label style="margin-top:12px;max-width:260px">Auto-lock after<select id="s_lock">${opt(s.lockMin, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [0, 'Never']])}</select></label><p class="mut small">Press Save settings to apply the auto-lock time.</p>` : '<p class="mut" style="margin-top:0">Protect the desk with a 4 to 8 digit PIN. It locks after 15 minutes without use (change it after setting the PIN). Only a salted hash of the PIN is stored.</p><button class="p" data-a="pinset">Set PIN</button>'}
+   <label style="margin-top:12px">Reminder message. Use {name} {no} {biz} {bal} {emi} {last} {paid} {total}<textarea id="s_tpl" rows="4" maxlength="1000">${esc(s.tpl)}</textarea></label><div class="row btns" style="margin-top:10px"><button class="p" data-a="saveset">Save settings</button><button data-a="tplen">Use English message</button><button data-a="tplta">Use Tamil message</button></div></section>
+  <section class="card"><h2>Security</h2>${!crypto.subtle ? '<p class="mut">PIN lock and encryption need a secure page. They are not available in this mode.</p>' : S.sec ? `<p class="ok" style="margin-top:0">PIN lock is on.</p><div class="row btns"><button data-a="locknow">Lock now</button><button data-a="pinchg">Change PIN</button><button class="d" data-a="pinrm">Remove PIN</button></div><label style="margin-top:12px;max-width:260px">Auto-lock after<select id="s_lock">${opt(s.lockMin, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [0, 'Never']])}</select></label><p class="mut small">Press Save settings to apply the auto-lock time.</p>` : '<p class="mut" style="margin-top:0">Protect the desk with a 4 to 8 digit PIN. It locks after 15 minutes without use (change it after setting the PIN). Only a salted hash of the PIN is stored.</p><button class="p" data-a="pinset">Set PIN</button>'}
    <p class="mut small" style="margin-bottom:0">The PIN locks the screen. It does not encrypt what the browser stores. Use the encrypted backup for copies you keep or send.</p></section>
   <section class="card"><div class="card-h"><h2>Audit log</h2><button class="s sp" data-a="auditcsv">Export full log (CSV)</button></div><p class="mut small" style="margin-top:0">Every payment, void, correction, loan change, sync and restore, with time, amount, mode and note. Entries are only ever added.</p>
    <div class="tw"><table><tbody>${RECENT.slice().reverse().map((e) => `<tr><td class="mut small">${esc(e.ts)}</td><td>${esc(ACT[e.act] || e.act)}</td><td>${e.no ? `#${esc(e.no)} ${esc(e.name)}` : ''}</td><td class="r num">${e.amt != null ? money(e.amt) : ''}</td><td class="mut small" style="white-space:normal">${esc([MODE_LABEL[e.mode] && e.mode ? MODE_LABEL[e.mode] : '', e.note].filter(Boolean).join(' · '))}</td></tr>`).join('') || '<tr><td class="mut">Nothing yet.</td></tr>'}</tbody></table></div></section>

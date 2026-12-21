@@ -108,3 +108,29 @@ tabular figures; emerald only for money collected, red only for critical overdue
 the Collect grid, ⋯ menu and settle dialog described in the README. A one-off ESLint 9
 (`eslint:recommended`) run over `src/core` and the bundled app script is clean; the deliberate control-
 character strippers carry an inline disable with the reason.
+
+## 8. Security and logic sweep (2026-12-21)
+
+A full pass over the shipped bundle: every `innerHTML` sink, storage, file intake, navigation and
+time handling. XSS: none found. Every user value goes through `esc` (`& < > " '`), toasts use
+`textContent`, loan numbers are limited to `[A-Za-z0-9_-]{1,20}`, and the CSP blocks inline script
+anyway. Other findings:
+
+| # | Severity | Finding | Fix | Test |
+|---|---|---|---|---|
+| D1 | Critical | localStorage (~5 MB) was the only store. At about 145 bytes a payment, 100 loans collected daily fill it in about a year, and after that every save failed. | IndexedDB is the main store, with a save counter (`rev`); localStorage is a second copy while it fits; the newest copy wins on load. The "not saving" banner appears only when both fail. | e2e guard: localStorage throws QuotaExceeded, loan and payment survive a reload |
+| D2 | High | Two open tabs or windows each saved their own copy; the last save silently dropped the other's payments. | Web Locks single-copy guard ("Already open" screen); a `storage`-event fallback stops a copy when another one saves. | e2e guard: second page shows the gate, the first keeps working |
+| D3 | Medium | Zip bomb: a small `.xlsx` whose parts unpack to gigabytes would freeze or crash the tab inside JSZip. | `checkXlsxBytes` reads the ZIP central directory first: EOCD present, ≤ 20,000 entries, no ZIP64, total unpacked ≤ 250 MB. | `hardening.test.ts` zip checks (real workbook passes; truncated, 260 MB, 0xffffffff, too many entries and a cut directory fail) |
+| D4 | Low | Clickjacking: another site could frame the app and trick taps. | Frame-buster gate (the CSP `frame-ancestors` cannot be set from a meta tag). | e2e guard: framed page shows "Open Loan Desk directly" |
+| D5 | Low | WhatsApp and phone links opened with a live `window.opener`. | `openOut` nulls the opener. | code review |
+| D6 | Low | A phone clock set back would record payments on an earlier day without warning. | Banner when the newest saved entry is more than 10 minutes in the future. | code review |
+| D7 | Low | The never-paid reminder read "your no payment has been made yet"; the Tamil one said "paid on not yet". | Both templates swap the whole clause. | phone screenshot |
+
+Known limits, not fixed: the PIN is a screen lock and browser storage is not encrypted at rest (a
+rooted phone or someone with the unlocked browser profile can read it); JSZip still trusts the sizes
+in the central directory, so a forged directory can understate them (the 20 MB file cap bounds the
+damage); one device only, with no sync between phones.
+
+Phone layout: sticky compact app bar with a short status chip, banners with full-width actions,
+two-column button grids, the Collect filter as search / area + date / mode, reminder actions as one
+row, and an active pill in the bottom nav.

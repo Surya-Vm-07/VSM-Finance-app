@@ -437,6 +437,63 @@ async function desktop(browser, xlsxPath) {
   await ctx.close();
 }
 
+/* Guards that need their own browser contexts: one open copy, no framing, storage beyond localStorage. */
+async function guards(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const p = await ctx.newPage();
+  const { errors, step, toast, expectText, addLoan, closeDrawer, drawer } = harness(p, '[guard]');
+  await p.goto(URL_);
+  await expectText('Welcome to VSM Finance');
+
+  await step('a second tab of the app is stopped, so two copies cannot overwrite each other', async () => {
+    const p2 = await ctx.newPage();
+    await p2.goto(URL_);
+    await p2.locator('#gate', { hasText: 'Already open' }).waitFor();
+    if (await p2.locator('#m .top').count()) throw new Error('the second tab rendered the app');
+    await p2.close();
+    await expectText('Welcome to VSM Finance'); // the first copy keeps working
+  });
+
+  await step('inside another page\'s frame the app refuses to run (clickjacking)', async () => {
+    const p3 = await ctx.newPage();
+    await p3.setContent(`<iframe src="${URL_}" width="390" height="600"></iframe>`);
+    await p3.frameLocator('iframe').locator('#gate', { hasText: 'Open Loan Desk directly' }).waitFor();
+    await p3.close();
+  });
+  await ctx.close();
+
+  // localStorage refuses every write (as when its ~5 MB are full): IndexedDB must carry the book.
+  const full = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await full.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (String(k).startsWith('loandesk_v')) throw new DOMException('quota', 'QuotaExceededError');
+      return set.call(this, k, v);
+    };
+  });
+  const q = await full.newPage();
+  const g = harness(q, '[guard]');
+  await q.goto(URL_);
+  await g.step('localStorage full: entries are kept in IndexedDB and survive a reload', async () => {
+    await g.addLoan({ no: '301', name: 'Test Borrower Q', amount: '3000', area: 'Sholai' });
+    await q.locator('#pa').fill('120');
+    await g.drawer.getByRole('button', { name: 'Add payment' }).click();
+    await g.toast(/₹120 from Test Borrower Q #301 recorded/);
+    await g.closeDrawer();
+    await q.waitForTimeout(300);
+    await q.reload();
+    await g.nav('Loans');
+    await g.expectText('Test Borrower Q');
+    await g.expectText('₹2,880');
+    if (await q.getByText('not saving data').count()) throw new Error('storage warning shown although IndexedDB works');
+  });
+  await g.step('no console errors in the guard checks', async () => {
+    const all = [...errors, ...g.errors];
+    if (all.length) throw new Error(all.join(' | '));
+  });
+  await full.close();
+}
+
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'serve.mjs')], {
     env: { ...process.env, PORT: String(PORT) },
@@ -447,6 +504,7 @@ async function main() {
   try {
     await phone(browser);
     await desktop(browser, path.join(tmp, 'book.xlsx'));
+    await guards(browser);
   } finally {
     await browser.close();
     server.kill();

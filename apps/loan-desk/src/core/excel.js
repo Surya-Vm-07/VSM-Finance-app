@@ -52,10 +52,45 @@ export function checkXlsxFile(f) {
   if (size > MAX_XLSX) return 'The file is larger than 20 MB.';
   return '';
 }
-/** First bytes of the file → '' if it is a ZIP container (as every .xlsx is), else the reason. */
+const DAMAGED = 'The file is damaged or is not a real .xlsx workbook.';
+/** Unpacked size and file count a workbook may claim before it is opened (a real loan book is a few MB). */
+export const MAX_INFLATED = 250e6;
+export const MAX_ENTRIES = 20000;
+const bytesOf = (buf) => (buf instanceof Uint8Array ? buf : ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(buf || new ArrayBuffer(0)));
+/**
+ * The whole file → '' if it is a sane ZIP container (as every .xlsx is), else the reason. Besides the
+ * signature it reads the ZIP's central directory and refuses a "zip bomb": a small file that would unpack
+ * to hundreds of MB or millions of parts and freeze the phone inside ExcelJS.
+ */
 export function checkXlsxBytes(buf) {
-  const u = new Uint8Array(buf instanceof ArrayBuffer ? buf : buf.buffer || buf, 0, Math.min(4, buf.byteLength || 0));
-  return u.length === 4 && u[0] === 0x50 && u[1] === 0x4b && u[2] === 0x03 && u[3] === 0x04 ? '' : 'The file is damaged or is not a real .xlsx workbook.';
+  const u = bytesOf(buf);
+  const n = u.length;
+  if (n < 26 || u[0] !== 0x50 || u[1] !== 0x4b || u[2] !== 0x03 || u[3] !== 0x04) return DAMAGED;
+  const dv = new DataView(u.buffer, u.byteOffset, n);
+  let e = -1;
+  for (let i = n - 22; i >= Math.max(4, n - 22 - 0xffff); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      e = i;
+      break;
+    }
+  }
+  if (e < 0) return DAMAGED;
+  const count = dv.getUint16(e + 10, true);
+  const size = dv.getUint32(e + 12, true);
+  const off = dv.getUint32(e + 16, true);
+  if (count === 0xffff || size === 0xffffffff || off === 0xffffffff) return 'The workbook is too large to open safely.';
+  if (count === 0 || off + size > e) return DAMAGED;
+  if (count > MAX_ENTRIES) return 'The workbook has too many parts to open safely.';
+  let p = off;
+  let total = 0;
+  for (let k = 0; k < count; k++) {
+    if (p + 46 > e || dv.getUint32(p, true) !== 0x02014b50) return DAMAGED;
+    const unpacked = dv.getUint32(p + 24, true);
+    total += unpacked;
+    if (unpacked === 0xffffffff || total > MAX_INFLATED) return 'The workbook unpacks to more than 250 MB, so it was not opened. A real loan book is a few MB.';
+    p += 46 + dv.getUint16(p + 28, true) + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  return '';
 }
 const MAX_ROWS = 100000;
 const TOTAL = /^SUM\(C5:C(\d+)\)$/i;

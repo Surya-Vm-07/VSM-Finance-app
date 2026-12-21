@@ -5,6 +5,31 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-21 · Claude Code · Loan Desk: No. column, security sweep, phone layout
+
+**Asked:** show the loan number as a serial-number column on the left; analyse the whole app for loopholes and
+vulnerabilities; run all tests; fix the phone layout professionally; explain how to ship it to a client.
+
+**Done** (`apps/loan-desk`; findings D1–D7 in AUDIT_REPORT.md §8)
+- No. column first in Collect, Loans, Needs attention, Recent payments and Reminders (badge, 60 px desktop,
+  spans both lines on phones).
+- Storage: IndexedDB is the main store with a monotonic `rev`; localStorage is a second copy while it fits (the
+  ~5 MB cap would have filled in about a year of daily collection). Banner only when both stores fail.
+- Web Locks one-open-copy gate (two tabs used to overwrite each other's payments); frame-buster gate; `openOut`
+  cuts `window.opener`; `checkXlsxBytes` reads the ZIP central directory (entries, ZIP64, 250 MB unpacked);
+  clock-behind banner; never-paid reminder wording fixed in English and Tamil.
+- Phone: sticky compact app bar with a short status chip, banners with full-width actions, two-column button
+  grids, Collect filter as search / area + date / mode, reminder actions in one row, active pill in the nav.
+- Bug found by the e2e: `#gate{display:flex}` beat `[hidden]`, so the empty gate covered the app; fixed.
+
+**Verified:** `npm run typecheck` pass; `npm test` 316/316 (loan-desk 80); `npm run test:acceptance` 124/124;
+Loan Desk e2e 24/24 twice (new guard steps: second tab, framed page, localStorage quota); ESLint 9 over the
+bundled app and `src/core` clean; desktop and Pixel 7 screenshots reviewed (fake data only).
+
+**Open:** data at rest is unencrypted (debt #34); the zip check trusts the central directory (debt #35).
+
+---
+
 ## 2026-12-16 · Claude Code · Loan Desk upgrade: IST, offline queue, formula safety, brand and Collect redesign
 
 **Asked:** continue upgrading the Loan Desk: a clickable brand mark and uniform icons; a "slice"-style dark

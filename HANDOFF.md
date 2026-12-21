@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| Last updated | 2026-12-15 |
+| Last updated | 2026-12-21 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
-| Tests | **266 / 266 passing** (20 files); acceptance 124 / 124; Loan Desk e2e 23 / 23 (phone 16, desktop 7) |
+| Tests | **316 / 316 passing** (21 files); acceptance 124 / 124; Loan Desk e2e 24 / 24 (phone, desktop, guards) |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
 | Build | `vite build` OK; main bundle ≈ 526 KB (162 KB gzipped) |
 
@@ -31,6 +31,9 @@
 >   strict amounts and double-submit guard, formula-injection escaping in .xlsx/.csv, file validation,
 >   prototype-pollution guards, PIN auto-lock 15 min; new brand mark and dark UI, Collect grid with ⋯ menu and
 >   settle dialog, one-row filter bar. Findings C1–C12 in `apps/loan-desk/AUDIT_REPORT.md` §7
+> - [x] 2026-12-21 security and logic sweep (findings D1–D7 in AUDIT_REPORT.md §8): IndexedDB main store with
+>   a save counter (localStorage cap), one-open-copy lock, frame guard, zip-bomb check, `opener` cut, clock-behind
+>   banner; loan No. as its own left column; phone layout polish (sticky app bar, button grids, filter bar)
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
 >   sandbox, so unverified by the agent. Pages was never enabled until 2026-12-21; first green deploy
 >   is run 50738258617 (`2856295`). The workflow now deploys on every push that touches `apps/loan-desk`)
@@ -74,7 +77,7 @@ passbook, reverse. No native (Step 6) work yet.
   - manifest `allowBackup=false` plus `dataExtractionRules`
   - `network_security_config`, R8
   - `net.zetetic:sqlcipher-android:4.20.0`
-- [x] **Tests** (2026-12-16): `npm test` 315 in 21 files (loan-desk 79 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps. Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
+- [x] **Tests** (2026-12-21): `npm test` 316 in 21 files (loan-desk 80 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps (two green runs). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
 
 ## 2. Repository tree and key file map
 
@@ -311,6 +314,11 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
     ("Get Pages site failed: Not Found", read from the check-run annotations); the developer then switched Pages
     on (`has_pages: true`, 2026-12-21). Actions bumped to their Node 24 majors. The agent can read run results
     through `commits/{sha}/check-runs` but cannot fetch github.io, so the live page itself is checked by the developer.
+34. **Loan Desk data at rest is not encrypted.** The PIN is a screen lock; IndexedDB and localStorage hold
+    plain JSON. Anyone with the unlocked browser profile (or a rooted phone) can read the book. Encrypting
+    under the PIN would make a forgotten PIN lose the data; decide with the developer before doing it.
+35. **Loan Desk zip check trusts the central directory.** A forged directory can understate unpacked sizes;
+    the 20 MB file cap bounds it. A streaming inflate limit would need patching JSZip inside ExcelJS.
 30. **Loan Desk "expected today"** is Σ min(usual installment, balance at the start of the day) over active loans, 0 on Sunday when Sundays are skipped. It is an estimate from payment habit, not a contracted schedule (see #28).
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
@@ -436,4 +444,12 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
     storage. Is that acceptable for a desk lock, or should data at rest be encrypted under the PIN?
 34. **Collect UX.** Amount pre-filled with min(usual, balance); Enter records and moves on; settle behind ⋯
     with a summary. Should the pre-fill be the amount needed to catch up instead, for loans that are behind?
+
+**Loan Desk security sweep (new, 2026-12-21; AUDIT_REPORT.md §8)**
+35. **Storage** (`src/app/10-base.js` `save`/`loadSaved`). IndexedDB main copy plus localStorage while it fits,
+    newest `rev` wins on load, banner only when both fail. Any ordering hole between the sync localStorage
+    write and the queued IndexedDB write if the tab is killed mid-save?
+36. **One open copy** (`90-boot.js` `oneCopy`). Web Locks `ifAvailable`, `storage`-event fallback. Is blocking the
+    second copy (instead of read-only mode) the right call for a collector who opens the PWA twice?
+37. **Zip check** (`src/core/excel.js` `checkXlsxBytes`). 20,000 entries, 250 MB unpacked, no ZIP64. Limits sane?
 ---

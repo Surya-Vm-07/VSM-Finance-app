@@ -90,5 +90,6 @@ export function cleanState(o) {
     xl: x,
     sec: q,
     bk: num(o.bk, 0, 9e15, 0),
+    rev: num(o.rev, 0, 9e15, 0),
   };
 }
