@@ -41,23 +41,56 @@ async function exportState() {
   return { v: 3, app: 'loandesk', at: new Date().toISOString(), loans: S.loans, base: S.base, del: S.del, log: S.log, settings: S.settings, audit: await auditAll() };
 }
 
+/* Lock screen: an on-screen keypad (no phone keyboard), dots for the digits typed, and the lock opens
+   as soon as the last digit of the PIN goes in. PINs set before the length was stored need the arrow once. */
+let pinBuf = '';
+let pinBusy = false;
+let lockTimer = 0;
+function paintPin(bad) {
+  const n = Math.max(S.sec && S.sec.len ? S.sec.len : 4, pinBuf.length);
+  const d = $('#ldots');
+  if (!d) return;
+  d.innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < pinBuf.length ? 'on' : ''}"></i>`).join('');
+  d.classList.toggle('bad', !!bad);
+  const wait = S.sec ? S.sec.until - Date.now() : 0;
+  document.querySelectorAll('#lock .k').forEach((b) => (b.disabled = pinBusy || wait > 0));
+  $('#lgo').hidden = !!(S.sec && S.sec.len);
+}
+function lockCountdown() {
+  clearInterval(lockTimer);
+  const tick = () => {
+    const w = S.sec ? S.sec.until - Date.now() : 0;
+    if (w > 0) $('#lmsg').textContent = `Too many attempts. Try again in ${Math.ceil(w / 1000)} s.`;
+    else {
+      clearInterval(lockTimer);
+      $('#lmsg').textContent = 'Enter your PIN';
+    }
+    paintPin();
+  };
+  tick();
+  if (S.sec && S.sec.until > Date.now()) lockTimer = setInterval(tick, 1000);
+}
 function showLock() {
   $('#nav').innerHTML = '';
   $('#m').innerHTML = '';
   if (D().open) D().close();
   if (CF().open) CF().close();
   TOAST.hidden = true;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const wasHidden = $('#lock').hidden;
   $('#lock').hidden = false;
+  $('#lbiz').textContent = S.settings.biz || 'Loan Desk';
   document.querySelector('.app').inert = true;
-  setTimeout(() => {
-    const i = $('#lpin');
-    if (i) i.focus();
-  }, 60);
+  if (wasHidden) {
+    pinBuf = '';
+    lockCountdown();
+  }
 }
 function hideLock() {
   if (!$('#lock').hidden) {
     $('#lock').hidden = true;
     document.querySelector('.app').inert = false;
+    clearInterval(lockTimer);
   }
 }
 function lockNow() {
@@ -68,36 +101,49 @@ function lockNow() {
 function autoLock() {
   if (S.sec && !locked && S.settings.lockMin > 0 && Date.now() - lastAct > S.settings.lockMin * 60000) lockNow();
 }
+/** One key from the keypad or the keyboard: a digit, 'del' or 'go'. */
+function pinKey(k) {
+  if (!S.sec || pinBusy || $('#lock').hidden || S.sec.until > Date.now()) return;
+  if (k === 'del') pinBuf = pinBuf.slice(0, -1);
+  else if (k === 'go') return void (pinBuf.length >= 4 && unlock());
+  else if (/^\d$/.test(k) && pinBuf.length < 8) pinBuf += k;
+  $('#lmsg').textContent = 'Enter your PIN';
+  paintPin();
+  if (S.sec.len && pinBuf.length === S.sec.len) unlock();
+}
 async function unlock() {
-  const i = $('#lpin'), m = $('#lmsg'), sec = S.sec;
-  if (!sec || !subtle) return;
-  const w = sec.until - Date.now();
-  if (w > 0) {
-    m.textContent = `Too many attempts. Wait ${Math.ceil(w / 1000)} seconds.`;
-    return;
-  }
-  const h = await pinHash(i.value, b64d(sec.salt), sec.iter);
+  const sec = S.sec;
+  if (!sec || !subtle || pinBusy) return;
+  if (sec.until > Date.now()) return lockCountdown();
+  const tried = pinBuf;
+  pinBusy = true;
+  paintPin();
+  const h = await pinHash(tried, b64d(sec.salt), sec.iter);
+  pinBusy = false;
+  pinBuf = '';
   if (eq(h, sec.hash)) {
     sec.fails = 0;
     sec.until = 0;
+    sec.len = tried.length;
     save();
     locked = false;
     lastAct = Date.now();
-    i.value = '';
-    m.textContent = 'Enter your PIN';
+    $('#lmsg').textContent = 'Enter your PIN';
     render();
   } else {
     sec.fails++;
     if (sec.fails >= 5) sec.until = Date.now() + Math.min(30000 * 2 ** (sec.fails - 5), 9e5);
     save();
-    i.value = '';
-    m.textContent = sec.fails >= 5 ? 'Wrong PIN. Locked for a while.' : `Wrong PIN. ${5 - sec.fails} tries before a delay.`;
+    if (navigator.vibrate) navigator.vibrate(60);
+    paintPin(true);
+    $('#lmsg').textContent = sec.fails >= 5 ? 'Wrong PIN.' : `Wrong PIN. ${5 - sec.fails} ${5 - sec.fails === 1 ? 'try' : 'tries'} before a wait.`;
+    if (sec.fails >= 5) setTimeout(lockCountdown, 900);
   }
 }
 async function pinDlg(mode) {
   const fields = [];
-  if (mode !== 'set') fields.push({ id: 'p0', label: 'Current PIN', type: 'password', required: true });
-  if (mode !== 'rm') fields.push({ id: 'p1', label: 'New PIN (4 to 8 digits)', type: 'password', required: true }, { id: 'p2', label: 'Repeat new PIN', type: 'password', required: true });
+  if (mode !== 'set') fields.push({ id: 'p0', label: 'Current PIN', type: 'password', required: true, num: true });
+  if (mode !== 'rm') fields.push({ id: 'p1', label: 'New PIN (4 to 8 digits)', type: 'password', required: true, num: true }, { id: 'p2', label: 'Repeat new PIN', type: 'password', required: true, num: true });
   const r = await ask({ title: mode === 'rm' ? 'Remove PIN' : mode === 'chg' ? 'Change PIN' : 'Set PIN', fields, choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Save', cls: 'p', check: true }] });
   if (!r) return;
   if (mode !== 'set' && !eq(await pinHash(r.v.p0, b64d(S.sec.salt), S.sec.iter), S.sec.hash)) return toast('Current PIN is wrong.');
@@ -111,7 +157,7 @@ async function pinDlg(mode) {
   if (!/^\d{4,8}$/.test(r.v.p1)) return toast('PIN must be 4 to 8 digits.');
   if (r.v.p1 !== r.v.p2) return toast('The two PINs do not match.');
   const salt = rnd(16);
-  S.sec = { salt: b64e(salt), iter: 200000, hash: await pinHash(r.v.p1, salt, 200000), fails: 0, until: 0 };
+  S.sec = { salt: b64e(salt), iter: 200000, hash: await pinHash(r.v.p1, salt, 200000), fails: 0, until: 0, len: r.v.p1.length };
   audit('PIN', { note: mode === 'chg' ? 'PIN changed' : 'PIN set' });
   save();
   render();

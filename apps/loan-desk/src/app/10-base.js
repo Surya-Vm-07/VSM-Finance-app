@@ -99,6 +99,15 @@ function openMenu(btn, html, focusSel) {
   MENU.hidden = false;
   menuFor = btn;
   btn.setAttribute('aria-expanded', 'true');
+  // On a phone the menu is a bottom sheet: it stays put while the keyboard opens and the page scrolls.
+  const sheet = window.matchMedia('(max-width: 820px)').matches;
+  MENU.classList.toggle('sheet', sheet);
+  if (sheet) {
+    MENU.style.left = MENU.style.top = '';
+    const b = MENU.querySelector('button:not([hidden])');
+    if (b) b.focus({ preventScroll: true });
+    return;
+  }
   const r = btn.getBoundingClientRect();
   const w = MENU.offsetWidth, h = MENU.offsetHeight;
   let x = r.right - w;
@@ -108,7 +117,7 @@ function openMenu(btn, html, focusSel) {
   MENU.style.left = `${Math.max(8, x)}px`;
   MENU.style.top = `${y}px`;
   const f = MENU.querySelector(focusSel || 'button');
-  if (f) f.focus();
+  if (f) f.focus({ preventScroll: true });
 }
 
 /* ---------- local storage ---------- */
@@ -364,7 +373,7 @@ function ask(o) {
   return new Promise((res) => {
     const d = CF();
     const f = (o.fields || [])
-      .map((x) => `<label style="margin-top:10px">${esc(x.label)}<input id="q_${x.id}" type="${x.type || 'text'}" value="${esc(x.value ?? '')}" placeholder="${esc(x.placeholder || '')}" ${x.max ? `max="${x.max}"` : ''} autocomplete="off"></label>`)
+      .map((x) => `<label style="margin-top:10px">${esc(x.label)}<input id="q_${x.id}" type="${x.type || 'text'}" value="${esc(x.value ?? '')}" placeholder="${esc(x.placeholder || '')}" ${x.max ? `max="${x.max}"` : ''}${x.num ? ' inputmode="numeric" pattern="[0-9]*" maxlength="8"' : ''} autocomplete="off"></label>`)
       .join('');
     d.innerHTML = `<h2>${esc(o.title)}</h2><div class="mut">${o.body || ''}</div>${f}<div class="row">${o.choices
       .map((c) => `<button class="${c.cls || ''}" data-k="${c.k}">${esc(c.label)}</button>`)

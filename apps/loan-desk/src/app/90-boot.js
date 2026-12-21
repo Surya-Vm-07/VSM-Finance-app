@@ -116,6 +116,10 @@ const A = {
     render();
   },
   multi: (d) => multiDialog(d.id),
+  amore: () => {
+    U.alim = 1e9;
+    render();
+  },
   newloan: () => form(),
   edit: (d) => form(d.id),
   saveloan: (d) => saveLoan(d.id),
@@ -236,9 +240,16 @@ document.addEventListener('input', (e) => {
   const q = e.target.value.trim().toLowerCase();
   MENU.querySelectorAll('[data-a=setarea]').forEach((x) => (x.hidden = !!q && !x.dataset.f.includes(q)));
 });
-window.addEventListener('resize', closeMenu);
+/* A phone keyboard opening resizes and scrolls the page: only a real width change or a scroll with a
+   floating (non-sheet) menu closes it. */
+let menuW = window.innerWidth;
+window.addEventListener('resize', () => {
+  if (window.innerWidth === menuW) return;
+  menuW = window.innerWidth;
+  closeMenu();
+});
 window.addEventListener('scroll', (e) => {
-  if (!MENU.contains(e.target)) closeMenu();
+  if (!MENU.contains(e.target) && !MENU.classList.contains('sheet')) closeMenu();
 }, { passive: true, capture: true });
 const LIVE = { q: 'lq', aq: 'aq', cq: 'cq' };
 document.addEventListener('input', (e) => {
@@ -415,9 +426,17 @@ async function boot() {
       })
       .catch(() => {});
   }
-  $('#lgo').onclick = unlock;
-  $('#lpin').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') unlock();
+  PHONE.addEventListener('change', () => render());
+  $('#lock').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-k]');
+    if (b) pinKey(b.dataset.k);
+  });
+  document.addEventListener('keydown', (e) => {
+    if ($('#lock').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = /^\d$/.test(e.key) ? e.key : e.key === 'Backspace' ? 'del' : e.key === 'Enter' ? 'go' : '';
+    if (!k) return;
+    e.preventDefault();
+    pinKey(k);
   });
   ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => (lastAct = Date.now()), { passive: true, capture: true }));
   setInterval(autoLock, 5000);

@@ -18,6 +18,10 @@ function markBusy(id, on) {
  * is open cannot record twice.
  */
 async function recordPayment(l, d, a, mode, note) {
+  // Callers often asked a question first; an Excel merge in that time replaces every loan object.
+  // Work on the live one, or the entry would go into a discarded copy and silently vanish.
+  l = findLoan(l.id);
+  if (!l) return null;
   const w = canWrite();
   if (!w.ok) {
     toast(w.why);
@@ -65,7 +69,13 @@ async function recordChecked(l, d, a, mode, note) {
       if (!r) return null;
     }
   }
-  if (!findLoan(l.id)) return null; // deleted while the question was open
+  // Re-read after the questions: deleted, or replaced by an Excel merge, while one was open.
+  const live = findLoan(l.id);
+  if (!live) return null;
+  if (live !== l) {
+    l = live;
+    if (checkPayment(l, d, a, today()).errors.length) return toast('The loan changed while the question was open. Nothing was recorded; try again.'), null;
+  }
   const p = addPayment(l, { d, a, m: mode, n: note }, Date.now());
   audit('PAYMENT', { l, amt: p.a, mode: p.m, d: p.d, note: p.n, ref: p.id });
   touched();
@@ -92,8 +102,10 @@ async function askVoid(id, pid) {
     fields: [{ id: 'why', label: 'Reason', required: true, placeholder: 'e.g. entered on the wrong loan' }],
     choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Void payment', cls: 'd', check: true }],
   });
-  if (!r || !voidPayment(l, pid, r.v.why, Date.now())) return;
-  audit('VOID', { l, amt: p.a, mode: p.m, d: p.d, ref: p.id, note: p.v.r });
+  if (!r) return;
+  const lv = findLoan(id);
+  if (!lv || !voidPayment(lv, pid, r.v.why, Date.now())) return toast('That payment changed while the question was open. Nothing was voided.');
+  audit('VOID', { l: lv, amt: p.a, mode: p.m, d: p.d, ref: p.id, note: p.v.r });
   touched();
   detail(id);
   toast('Payment voided.');
@@ -120,9 +132,12 @@ async function askCorrect(id, pid) {
   const a = pa.paise;
   if (d === p.d && a === p.a) return toast('Nothing changed.');
   const now = Date.now();
-  voidPayment(l, pid, `Corrected: ${r.v.why}`, now);
-  const n = addPayment(l, { d, a, m: p.m, n: p.n }, now);
-  audit('CORRECT', { l, amt: a, mode: n.m, d, ref: n.id, note: `${money(p.a)} on ${fmtDMY(p.d)} → ${money(a)} on ${fmtDMY(d)}: ${cleanLine(r.v.why, 200)}`, detail: p.id });
+  const lv = findLoan(id);
+  const pv = lv && lv.pays.find((x) => x.id === pid);
+  if (!pv || pv.v) return toast('That payment changed while the question was open. Nothing was corrected.');
+  voidPayment(lv, pid, `Corrected: ${r.v.why}`, now);
+  const n = addPayment(lv, { d, a, m: p.m, n: p.n }, now);
+  audit('CORRECT', { l: lv, amt: a, mode: n.m, d, ref: n.id, note: `${money(p.a)} on ${fmtDMY(p.d)} → ${money(a)} on ${fmtDMY(d)}: ${cleanLine(r.v.why, 200)}`, detail: p.id });
   touched();
   detail(id);
   toast('Payment corrected.');
@@ -179,9 +194,11 @@ async function deleteLoan(id) {
     choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Delete loan', cls: 'd', check: true }],
   });
   if (!r) return;
-  audit('LOAN_DELETE', { l, amt: l.principal, note: r.v.why, detail: JSON.stringify(l) });
-  S.loans = S.loans.filter((x) => x.id !== l.id);
-  if (inX) S.del.push(l.id);
+  const lv = findLoan(id);
+  if (!lv) return;
+  audit('LOAN_DELETE', { l: lv, amt: lv.principal, note: r.v.why, detail: JSON.stringify(lv) });
+  S.loans = S.loans.filter((x) => x.id !== lv.id);
+  if (S.base[lv.id] && !S.del.includes(lv.id)) S.del.push(lv.id);
   S.log = S.log.filter((g) => g.id !== l.id);
   closeDlg();
   touched();

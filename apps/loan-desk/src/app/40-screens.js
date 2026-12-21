@@ -1,7 +1,9 @@
 /* ---------- screens ---------- */
 let TAB = 'home';
-const blankFilters = () => ({ day: today(), aq: '', aarea: '', asort: 'overdue', lq: '', lf: 'active', lsort: 'no', cd: today(), cq: '', carea: '' });
+const blankFilters = () => ({ day: today(), aq: '', aarea: '', asort: 'overdue', alim: 12, lq: '', lf: 'active', lsort: 'no', cd: today(), cq: '', carea: '' });
 const U = { ...blankFilters(), mode: S.settings.mode };
+/* Phones get list tiles instead of wide tables; the page re-renders when the width crosses this line. */
+const PHONE = window.matchMedia('(max-width: 820px)');
 const TABS = [['home', 'Home', 'home'], ['collect', 'Collect', 'collect'], ['loans', 'Loans', 'loans'], ['remind', 'Remind', 'remind'], ['excel', 'Excel', 'excel']];
 const TITLES = { home: 'Today', collect: 'Collect payments', loans: 'Loans', remind: 'Reminders', excel: 'Excel & settings' };
 /** A loan's area as grouped and shown: cleaned, with the user's confirmed aliases applied. */
@@ -140,8 +142,8 @@ function home() {
   <section class="card" aria-label="Collections, last 30 days"><div class="card-h"><h2>Last 30 days</h2></div>${chart()}</section></div>
   <div class="kpis"><div class="kpi"><span class="lbl">Total lent</span><b class="num">${money(lent)}</b></div><div class="kpi"><span class="lbl">Collected to date</span><b class="num ok">${money(paid)}</b></div><div class="kpi"><span class="lbl">Outstanding</span><b class="num">${money(out)}</b></div><div class="kpi"><span class="lbl">This month</span><b class="num">${money(mo)}</b></div><div class="kpi"><span class="lbl">Active / closed</span><b class="num">${act.length} / ${I.length - act.length}</b></div><div class="kpi"><span class="lbl">Need attention</span><b class="num">${due}</b></div></div>
   ${attention()}
-  <section class="card"><div class="card-h"><h2>Recent payments</h2></div><div class="tw"><table><thead><tr><th class="c-no">No.</th><th>Date</th><th>Borrower</th><th class="hs">Mode</th><th class="r">Amount</th></tr></thead><tbody>${
-    rec.map((r) => `<tr><td class="c-no">${sno(r.l)}</td><td>${fmtShort(r.p.d)}</td><td><button class="lnk" data-a="open" data-id="${esc(r.l.id)}">${esc(r.l.name)}</button></td><td class="mut hs">${MODE_LABEL[r.p.m] || '—'}</td><td class="r num ok">${money(r.p.a)}</td></tr>`).join('') ||
+  <section class="card"><div class="card-h"><h2>Recent payments</h2></div><div class="tw"><table class="recent"><thead><tr><th class="c-no">No.</th><th>Date</th><th>Borrower</th><th class="hs">Mode</th><th class="r">Amount</th></tr></thead><tbody>${
+    rec.map((r) => `<tr><td class="c-no">${sno(r.l)}</td><td class="c-date">${fmtShort(r.p.d)}</td><td class="c-who"><button class="lnk" data-a="open" data-id="${esc(r.l.id)}">${esc(r.l.name)}</button></td><td class="mut hs">${MODE_LABEL[r.p.m] || '—'}</td><td class="r num ok">${money(r.p.a)}</td></tr>`).join('') ||
     '<tr><td colspan="5" class="mut">No payments yet.</td></tr>'
   }</tbody></table></div></section>`;
 }
@@ -165,7 +167,7 @@ function chart() {
   const avg = Math.round(total / (cdays * 100)) * 100; // whole rupees
   const step = niceStep(Math.max(...data.map((x) => x.amt)) / 4);
   const top = step * 4;
-  const W = 600, Hh = 200, L = 48, R = 6, T = 10, B = 22;
+  const W = PHONE.matches ? 360 : 600, Hh = PHONE.matches ? 180 : 200, L = PHONE.matches ? 38 : 48, R = 6, T = 10, B = 22;
   const pw = W - L - R, ph = Hh - T - B, bw = pw / 30;
   const y = (v) => T + ph - (v / top) * ph;
   let g = '';
@@ -184,7 +186,7 @@ function chart() {
     })
     .join('');
   const ya = y(avg).toFixed(1);
-  const lab = [0, 10, 20, 29].map((i) => `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${Hh - 6}" text-anchor="${i === 0 ? 'start' : i === 29 ? 'end' : 'middle'}">${i === 29 ? 'Today' : fmtShort(data[i].d)}</text>`).join('');
+  const lab = (PHONE.matches ? [0, 15, 29] : [0, 10, 20, 29]).map((i) => `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${Hh - 6}" text-anchor="${i === 0 ? 'start' : i === 29 ? 'end' : 'middle'}">${i === 29 ? 'Today' : fmtShort(data[i].d)}</text>`).join('');
   return `<svg class="chart" id="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Daily collections for the last 30 days. Total ${money(total)}, average ${money(avg)} per collection day.">${g}${bars}<line class="avg" x1="${L}" x2="${W - R}" y1="${ya}" y2="${ya}"/><text class="avgt" x="${L + 4}" y="${(+ya - 5).toFixed(1)}">Avg ${formatINR(avg, { compact: true })}/day</text>${lab}</svg>
   <div class="row small mut" style="margin-top:4px"><span>Total <b class="num" style="color:var(--ink)">${money(total)}</b></span><span>Average <b class="num" style="color:var(--ink)">${money(avg)}</b> per collection day</span></div>
   <details class="tv"><summary>Show as table</summary><div class="tw" style="max-height:240px;overflow:auto"><table><thead><tr><th>Date</th><th class="r">Collected</th><th class="r">Loans</th></tr></thead><tbody>${data.slice().reverse().map((x) => `<tr><td>${fmtLong(x.d)}</td><td class="r">${money(x.amt)}</td><td class="r">${x.loans}</td></tr>`).join('')}</tbody></table></div></details>`;
@@ -217,19 +219,31 @@ const matches = (l, q) => !q || [l.name, l.no, `#${l.no}`, l.native, area(l), l.
 const inArea = (l, cur) => cur === '' || (cur === '\u0000' ? !area(l) : sameArea(l, cur));
 function multiBadge(l, multi) {
   const g = multi.get(l.id);
-  return g ? `<button class="badge" data-a="multi" data-id="${esc(l.id)}" title="${g.ids.length} active loans, combined balance ${money(g.out)}">${g.ids.length} active loans</button>` : '';
+  return g ? `<button class="badge" data-a="multi" data-id="${esc(l.id)}" title="${g.ids.length} active loans, combined balance ${money(g.out)}" aria-label="${g.ids.length} active loans">${g.ids.length}${PHONE.matches ? ' loans' : ' active loans'}</button>` : '';
 }
 function attention() {
   const all = items().filter((x) => x.c.due);
   const multi = multiLoans(items());
   const q = U.aq.trim().toLowerCase();
   const list = all.filter((x) => inArea(x.l, U.aarea) && matches(x.l, q)).sort(SORTS[U.asort]);
+  // Home stays short: the worst 12 first, the rest one tap away. A search or an area shows every match.
+  const cap = q || U.aarea ? list.length : U.alim;
+  const shown = list.slice(0, cap);
   const opt = (v, t) => `<option value="${v}" ${U.asort === v ? 'selected' : ''}>${t}</option>`;
-  return `<section class="card"><div class="card-h"><h2>Needs attention</h2><span class="pill">${all.length}</span><span class="mut small">${S.settings.gap}+ collection days without a payment</span><button class="s g sp" data-a="tab" data-t="remind">All reminders</button></div>
+  const wa = (l) => `<button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button>`;
+  const collectBtn = (l) => `<button class="s p" data-a="qcollect" data-id="${esc(l.id)}">Collect</button>`;
+  const rows = PHONE.matches
+    ? `<div class="tiles">${shown
+        .map(({ l, c }) => `<div class="tile arow"><span class="t-no">${sno(l)}</span><div class="t-name"><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}</div><b class="t-amt num">${money(c.out)}</b><div class="t-meta"><span class="pill ${c.sev}">${c.missed} days</span><span class="sub">${esc(area(l) || 'No area')}</span></div><div class="t-act">${wa(l)}${collectBtn(l)}</div></div>`)
+        .join('')}</div>`
+    : `<div class="tw"><table class="att"><thead><tr><th class="c-no">No.</th><th>Borrower</th><th>Area</th><th>Overdue</th><th class="r">Balance</th><th>Last paid</th><th class="r"><span class="mut">Actions</span></th></tr></thead><tbody>${shown
+        .map(({ l, c }) => `<tr class="arow"><td class="c-no">${sno(l)}</td><td><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}</td><td class="c-area">${esc(area(l)) || '<span class="mut">—</span>'}</td><td><span class="pill ${c.sev}">${c.missed} days</span></td><td class="r num" style="font-weight:650">${money(c.out)}</td><td class="c-last">${c.last ? fmtShort(c.last) : '<span class="mut">never</span>'}</td><td class="acts"><div class="row">${wa(l)}${collectBtn(l)}<button class="ic g" data-a="open" data-id="${esc(l.id)}" title="Open ledger" aria-label="Open ${esc(l.name)}">${ic('open')}</button></div></td></tr>`)
+        .join('')}</tbody></table></div>`;
+  const more = list.length > shown.length ? `<button class="more" data-a="amore">Show all ${list.length}</button>` : '';
+  return `<section class="card"><div class="card-h"><h2>Needs attention</h2><span class="pill">${all.length}</span><button class="s g sp" data-a="tab" data-t="remind">All reminders</button></div>
+  <p class="mut small chint">${S.settings.gap}+ collection days without a payment, most overdue first.</p>
   ${all.length ? `<div class="tbar"><label class="search grow">${ic('search')}<input id="aq" type="search" placeholder="Search name, #loan or area" value="${esc(U.aq)}" aria-label="Search needs attention"></label>${areaDD('attention', all, U.aarea)}<select id="asort" aria-label="Sort">${opt('overdue', 'Most overdue')}${opt('balance', 'Highest balance')}${opt('area', 'Area')}${opt('last', 'Last paid')}</select></div>` : ''}
-  ${!all.length ? '<div class="empty"><b>Nobody is behind</b>Loans show up here after ' + S.settings.gap + ' collection days without a payment.</div>' : !list.length ? '<div class="empty">No matches.</div>' : `<div class="tw"><table class="att"><thead><tr><th class="c-no">No.</th><th>Borrower</th><th>Area</th><th>Overdue</th><th class="r">Balance</th><th>Last paid</th><th class="r"><span class="mut">Actions</span></th></tr></thead><tbody>${list
-    .map(({ l, c }) => `<tr><td class="c-no">${sno(l)}</td><td><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}</td><td class="c-area">${esc(area(l)) || '<span class="mut">—</span>'}</td><td><span class="pill ${c.sev}">${c.missed} days</span></td><td class="r num" style="font-weight:650">${money(c.out)}</td><td class="c-last">${c.last ? fmtShort(c.last) : '<span class="mut">never</span>'}</td><td class="acts"><div class="row"><button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button><button class="s p" data-a="qcollect" data-id="${esc(l.id)}">Collect</button><button class="ic g" data-a="open" data-id="${esc(l.id)}" title="Open ledger" aria-label="Open ${esc(l.name)}">${ic('open')}</button></div></td></tr>`)
-    .join('')}</tbody></table></div>`}</section>`;
+  ${!all.length ? '<div class="empty"><b>Nobody is behind</b>Loans show up here after ' + S.settings.gap + ' collection days without a payment.</div>' : !list.length ? '<div class="empty">No matches.</div>' : rows + more}</section>`;
 }
 
 /* The loan number, shown in its own left column like a serial number. */
@@ -244,6 +258,8 @@ function status(c) {
   return '<span class="pill">On track</span>';
 }
 function loanRow(l, c, multi) {
+  if (PHONE.matches)
+    return `<div class="tile loan-t"><span class="t-no">${sno(l)}</span><div class="t-name"><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}</div><b class="t-amt num">${money(c.out)}</b><div class="t-meta">${status(c).replace(' days missed', ' days').replace(' day missed', ' day')}<span class="sub">${esc([l.work, area(l)].filter(Boolean).join(' · '))}</span></div><div class="t-act">${c.closed ? '' : `<button class="ic g" data-a="remind" data-id="${esc(l.id)}" title="WhatsApp reminder" aria-label="WhatsApp reminder to ${esc(l.name)}" ${validPhone(l.phone) ? '' : 'disabled'}>${ic('wa')}</button>`}<button class="ic g" data-a="open" data-id="${esc(l.id)}" aria-label="Open ${esc(l.name)}">${ic('open')}</button></div></div>`;
   const pct = Math.min(100, Math.floor((c.paid * 100) / l.principal));
   return `<div class="loan"><div class="nocol">${sno(l)}</div><div><button class="lnk" data-a="open" data-id="${esc(l.id)}">${esc(l.name)}</button>${multiBadge(l, multi)}<div class="sub">${esc([l.work, area(l)].filter(Boolean).join(' · '))}</div><div class="mob num">Balance <b>${money(c.out)}</b> ${status(c)}</div></div>
   <div class="hide num"><span class="lbl">Balance</span><br><b>${money(c.out)}</b></div><div class="hide"><div class="bar" style="margin-bottom:4px"><i style="width:${pct}%"></i></div><span class="sub">${pct}% of ${money(l.principal)}</span></div>
@@ -261,7 +277,7 @@ function loans() {
   const opt = (v, t) => `<option value="${v}" ${U.lsort === v ? 'selected' : ''}>${t}</option>`;
   return `<div class="tbar" style="margin-bottom:10px"><label class="search grow">${ic('search')}<input id="q" type="search" placeholder="Search name, number, work, place, phone" value="${esc(U.lq)}" aria-label="Search loans"></label><select id="so" aria-label="Sort">${opt('no', 'Sort: loan no')}${opt('bal', 'Sort: balance')}${opt('miss', 'Sort: days missed')}${opt('name', 'Sort: name')}${opt('area', 'Sort: area')}</select><button class="p sp" data-a="newloan">Add loan</button></div>
   <div class="seg" role="group" aria-label="Show" style="margin:0 0 14px">${[['active', 'Active'], ['due', 'Behind'], ['closed', 'Closed'], ['all', 'All']].map(([k, t]) => `<button class="${U.lf === k ? 'on' : ''}" data-a="filter" data-f="${k}" aria-pressed="${U.lf === k}">${t} <span class="mut">${all.filter(F[k]).length}</span></button>`).join('')}</div>
-  <div class="card list" id="list" style="padding:4px 18px">${I.length ? I.map((x) => loanRow(x.l, x.c, multi)).join('') : '<div class="empty">No loans match.</div>'}</div>`;
+  <div class="card list${PHONE.matches ? ' tiles' : ''}" id="list" style="padding:4px 18px">${I.length ? I.map((x) => loanRow(x.l, x.c, multi)).join('') : '<div class="empty">No loans match.</div>'}</div>`;
 }
 
 /* --- Collect: built for fast end-of-day entry --- */
@@ -354,7 +370,7 @@ function excel() {
   <section class="card"><h2>Security</h2>${!crypto.subtle ? '<p class="mut">PIN lock and encryption need a secure page. They are not available in this mode.</p>' : S.sec ? `<p class="ok" style="margin-top:0">PIN lock is on.</p><div class="row btns"><button data-a="locknow">Lock now</button><button data-a="pinchg">Change PIN</button><button class="d" data-a="pinrm">Remove PIN</button></div><label style="margin-top:12px;max-width:260px">Auto-lock after<select id="s_lock">${opt(s.lockMin, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [0, 'Never']])}</select></label><p class="mut small">Press Save settings to apply the auto-lock time.</p>` : '<p class="mut" style="margin-top:0">Protect the desk with a 4 to 8 digit PIN. It locks after 15 minutes without use (change it after setting the PIN). Only a salted hash of the PIN is stored.</p><button class="p" data-a="pinset">Set PIN</button>'}
    <p class="mut small" style="margin-bottom:0">The PIN locks the screen. It does not encrypt what the browser stores. Use the encrypted backup for copies you keep or send.</p></section>
   <section class="card"><div class="card-h"><h2>Audit log</h2><button class="s sp" data-a="auditcsv">Export full log (CSV)</button></div><p class="mut small" style="margin-top:0">Every payment, void, correction, loan change, sync and restore, with time, amount, mode and note. Entries are only ever added.</p>
-   <div class="tw"><table><tbody>${RECENT.slice().reverse().map((e) => `<tr><td class="mut small">${esc(e.ts)}</td><td>${esc(ACT[e.act] || e.act)}</td><td>${e.no ? `#${esc(e.no)} ${esc(e.name)}` : ''}</td><td class="r num">${e.amt != null ? money(e.amt) : ''}</td><td class="mut small" style="white-space:normal">${esc([MODE_LABEL[e.mode] && e.mode ? MODE_LABEL[e.mode] : '', e.note].filter(Boolean).join(' · '))}</td></tr>`).join('') || '<tr><td class="mut">Nothing yet.</td></tr>'}</tbody></table></div></section>
+   <div class="tw"><table class="log"><tbody>${RECENT.slice().reverse().map((e) => `<tr><td class="mut small">${esc(e.ts)}</td><td>${esc(ACT[e.act] || e.act)}</td><td>${e.no ? `#${esc(e.no)} ${esc(e.name)}` : ''}</td><td class="r num">${e.amt != null ? money(e.amt) : ''}</td><td class="mut small" style="white-space:normal">${esc([MODE_LABEL[e.mode] && e.mode ? MODE_LABEL[e.mode] : '', e.note].filter(Boolean).join(' · '))}</td></tr>`).join('') || '<tr><td class="mut">Nothing yet.</td></tr>'}</tbody></table></div></section>
   </div></div>`;
 }
 /* Area names: likely duplicate spellings, and the aliases already merged. Loans keep Excel's text. */

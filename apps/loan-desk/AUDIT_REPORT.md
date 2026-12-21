@@ -134,3 +134,15 @@ damage); one device only, with no sync between phones.
 Phone layout: sticky compact app bar with a short status chip, banners with full-width actions,
 two-column button grids, the Collect filter as search / area + date / mode, reminder actions as one
 row, and an active pill in the bottom nav.
+
+### 8.1 Follow-up (same day): phone pass
+
+| # | Severity | Finding | Fix | Test |
+|---|---|---|---|---|
+| D8 | High | A payment confirmed in a question ("Already paid on this day", overpay, quick Collect, custom amount, settle) went into the loan object read before the question. If an Excel merge landed meanwhile, that object had been replaced: the app said "recorded" and the payment vanished. Void, correct and delete had the same stale reference. | Every path re-reads the live loan (and payment) by id after the question and re-checks it. | e2e desk: the question is held open past an Excel poll; fails on the old code every run, passes on the new |
+| D9 | Medium | The area picker's search never hid anything: `#menu button{display:flex}` beat the `hidden` attribute (the lock's Unlock key had the same problem). | Global `[hidden]{display:none!important}`. | e2e phone: typing "deepa" leaves one area |
+| D10 | Medium | On a phone, opening the keyboard resizes and scrolls the page, and either event closed the area picker at once. | Menus are bottom sheets on phones; only a real width change or a scroll with a floating menu closes them. | e2e phone (same step) |
+
+Phone layout: list tiles for Needs attention, Loans and Reminders; two-line rows for Recent payments, the audit
+log and the loan ledger; two-column KPIs; a narrower chart drawing so axis text stays readable; Home caps the
+attention list at 12 with "Show all"; dialogs and menus as bottom sheets; PIN keypad that opens on the last digit.

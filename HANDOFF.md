@@ -9,7 +9,7 @@
 | Last updated | 2026-12-21 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
-| Tests | **316 / 316 passing** (21 files); acceptance 124 / 124; Loan Desk e2e 24 / 24 (phone, desktop, guards) |
+| Tests | **316 / 316 passing** (21 files); acceptance 124 / 124; Loan Desk e2e all green (phone, desktop, guards), 3 consecutive runs |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
 | Build | `vite build` OK; main bundle ≈ 526 KB (162 KB gzipped) |
 
@@ -34,6 +34,9 @@
 > - [x] 2026-12-21 security and logic sweep (findings D1–D7 in AUDIT_REPORT.md §8): IndexedDB main store with
 >   a save counter (localStorage cap), one-open-copy lock, frame guard, zip-bomb check, `opener` cut, clock-behind
 >   banner; loan No. as its own left column; phone layout polish (sticky app bar, button grids, filter bar)
+> - [x] 2026-12-21 phone pass (AUDIT_REPORT.md §8.1): list tiles on every page, bottom-sheet dialogs and menus,
+>   PIN keypad that opens on the last digit; fixed D8 (payment lost when an Excel merge landed during a question),
+>   D9 (area search never filtered), D10 (phone keyboard closed the area picker)
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
 >   sandbox, so unverified by the agent. Pages was never enabled until 2026-12-21; first green deploy
 >   is run 50738258617 (`2856295`). The workflow now deploys on every push that touches `apps/loan-desk`)
@@ -452,4 +455,8 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
 36. **One open copy** (`90-boot.js` `oneCopy`). Web Locks `ifAvailable`, `storage`-event fallback. Is blocking the
     second copy (instead of read-only mode) the right call for a collector who opens the PWA twice?
 37. **Zip check** (`src/core/excel.js` `checkXlsxBytes`). 20,000 entries, 250 MB unpacked, no ZIP64. Limits sane?
+38. **Stale objects across awaits (D8).** Fixed by re-reading by id after each question. Is there a structural fix
+    (commitSync mutating loans in place, or a version counter that refuses writes started before a merge)?
+39. **PIN length stored** (`sec.len`) so the keypad opens on the last digit. It tells an attacker the length;
+    acceptable for a screen lock?
 ---

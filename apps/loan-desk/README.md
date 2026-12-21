@@ -34,6 +34,11 @@ written, a red banner says so and asks for a backup. Because the phone is the on
 
 ## Collect and areas
 
+On a phone (≤ 820 px) every list is a two-line tile: loan No. on the left, name over status, amount
+over actions. Home shows the 12 most overdue loans with "Show all"; menus and dialogs open as bottom
+sheets so the keyboard cannot close them.
+
+
 - One row per loan in a fixed grid: loan No. (its own left column, as in Loans, Needs attention, Recent
   payments and Reminders), borrower and area, balance and status, amount, actions. The amount
   is pre-filled with the usual installment; Enter or **Collect** records it and moves to the next row.
@@ -47,7 +52,8 @@ written, a red banner says so and asks for a backup. Because the phone is the on
 ## Security
 
 - Optional PIN (4–8 digits), stored only as a salted PBKDF2-SHA256 hash (200k iterations); 5 wrong tries
-  lock it for a while. Auto-lock after 15 minutes idle by default (Excel tab → Security; 1–30 min or never).
+  lock it for a while. The lock screen is an on-screen keypad that opens on the last digit (the PIN's
+  length is stored with the hash; a PIN set before that needs the arrow key once). Auto-lock after 15 minutes idle by default (Excel tab → Security; 1–30 min or never).
   Home suggests setting one until you do or tap Not now.
 - Text written to `.xlsx` or `.csv` that starts with `= + - @`, a tab or a carriage return is prefixed
   with `'` so Excel shows it as text instead of running it as a formula; the prefix is removed on import.

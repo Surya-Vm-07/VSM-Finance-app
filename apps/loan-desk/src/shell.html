@@ -30,7 +30,7 @@
 --acc:#7C3AED;--acc2:#7C3AED;--accfg:#fff;--accs:rgba(124,58,237,.09);--ring:rgba(124,58,237,.35);
 --ok:#059669;--oks:rgba(5,150,105,.09);--amb:#B45309;--ambs:rgba(180,83,9,.08);--crim:#C03547;--crims:rgba(192,53,71,.07);
 --bar:#10B981;--grid:rgba(14,14,18,.06);--shadow:0 1px 2px rgba(14,14,18,.04);--shadow2:0 24px 48px -12px rgba(14,14,18,.22),0 0 0 1px rgba(14,14,18,.06)}}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+*{box-sizing:border-box}[hidden]{display:none!important}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--f);font-feature-settings:"cv11","ss03";font-variant-numeric:tabular-nums;padding-top:env(safe-area-inset-top,0px);overscroll-behavior-y:contain;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
 .num,td.r,.big,input,.money{font-variant-numeric:tabular-nums}
 h1,h2,h3{margin:0;letter-spacing:-.02em;font-weight:650}h1{font-size:26px;font-weight:700;letter-spacing:-.03em}h2{font-size:15px}h3{font-size:14px}
@@ -103,6 +103,7 @@ label{display:block;font-size:12.5px;color:var(--ink2);font-weight:550}label inp
 #menu button:hover,#menu button:focus-visible,#menu button.on{background:var(--hov)}#menu button.on{color:var(--acc2)}#menu button.d{color:var(--crim)}#menu button svg.i{color:var(--mut);width:16px;height:16px}#menu button.d svg.i{color:var(--crim)}
 #menu button .n{margin-left:auto;color:var(--mut);font-weight:500;font-size:12.5px}
 #menu .msearch{margin:2px 2px 6px}#menu .mlist{max-height:300px;overflow:auto}#menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+#menu.sheet{left:0;right:0;top:auto;bottom:0;width:100%;max-width:none;border-radius:20px 20px 0 0;border-width:1px 0 0;padding:12px 10px calc(12px + env(safe-area-inset-bottom,0px));max-height:80dvh;overflow:auto;box-shadow:0 0 0 100vmax rgba(4,4,6,.55)}#menu.sheet .mlist{max-height:55dvh}#menu.sheet button{padding:13px 12px;font-size:15px}#menu.sheet .msearch{margin:0 0 8px}
 #menu .mh{font-size:11.5px;color:var(--mut);font-weight:600;padding:6px 10px 4px;letter-spacing:.02em}
 .tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13.5px}
 th,td{padding:11px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;vertical-align:middle}th{color:var(--mut);font-weight:600;font-size:11.5px;letter-spacing:.03em;text-transform:uppercase;background:var(--card);position:sticky;top:0}
@@ -137,6 +138,14 @@ dialog.cfm{width:min(480px,94vw)}dialog.cfm h2{font-size:18px;margin-bottom:8px;
 .drawer-h{display:flex;gap:10px;align-items:center;margin-bottom:4px}.drawer-h h2{font-size:21px;letter-spacing:-.025em}
 .mini{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;margin:14px 0;overflow:hidden}.mini>div{padding:12px 14px;background:var(--card)}.mini b{display:block;font-size:17px;font-weight:700;letter-spacing:-.02em}
 .pay{display:grid;grid-template-columns:140px 120px 110px minmax(0,1fr);gap:10px;align-items:end;background:var(--sunk);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+/* Phone list tile: number | name over status | amount over actions. */
+.tile{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"no name amt" "no meta act";gap:6px 12px;align-items:center;padding:12px 2px;border-bottom:1px solid var(--line)}.tile:last-child{border-bottom:0}
+.t-no{grid-area:no;align-self:start}.t-name{grid-area:name;min-width:0;display:flex;align-items:center}.t-name .lnk{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:1.35}.t-name .badge{margin-left:6px;flex:none}
+.t-amt{grid-area:amt;text-align:right;font-size:15px;font-weight:700;letter-spacing:-.01em;line-height:1.35}
+.t-meta{grid-area:meta;min-width:0;display:flex;align-items:center;gap:8px}.t-meta .pill{flex:none}.t-meta .sub{min-width:0;flex:1}
+.t-act{grid-area:act;display:flex;gap:6px;justify-content:flex-end;align-items:center}.t-act button.s{min-height:34px;height:34px;padding:0 16px}.t-act button.ic{width:34px;height:34px;min-height:34px}
+.more{width:100%;margin-top:12px;background:transparent;border-style:dashed;color:var(--ink2)}
+.chint{margin:-8px 0 14px}
 .empty{padding:36px 16px;text-align:center;color:var(--mut)}.empty b{display:block;color:var(--ink);font-weight:650;margin-bottom:4px;font-size:15px}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin-bottom:14px;background:var(--card);font-size:13.5px;color:var(--ink2)}
 .banner b{color:var(--ink)}.banner>svg.i{color:var(--mut)}
@@ -156,7 +165,16 @@ details.tv summary{cursor:pointer;color:var(--mut);font-size:12.5px;margin-top:8
 .issue{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}.issue:last-child{border:0}
 .areaset{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}.areaset:last-child{border:0}
 #lock,#gate{position:fixed;inset:0;background:radial-gradient(1200px 600px at 50% -10%,var(--accs),transparent 60%),var(--bg);display:flex;align-items:center;justify-content:center;z-index:200;padding:20px}#lock[hidden],#gate[hidden]{display:none}
-.lbox{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:30px 28px;width:min(360px,100%);text-align:center;box-shadow:var(--shadow2)}.lbox .mark{width:44px;height:44px;margin:0 auto 14px}.lbox input{text-align:center;font-size:24px;letter-spacing:.4em;margin-top:10px;font-weight:700}
+.lbox{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:30px 28px;width:min(360px,100%);text-align:center;box-shadow:var(--shadow2)}.lbox .mark{width:44px;height:44px;margin:0 auto 14px}.lbox h2{font-size:18px}.lbox #lmsg{margin:6px 0 0;min-height:21px}
+/* PIN keypad: dots fill as digits go in; the lock opens on the last digit. */
+.dots{display:flex;justify-content:center;gap:14px;height:16px;margin:20px 0 26px}.dots i{width:13px;height:13px;border-radius:50%;border:2px solid var(--line3);transition:background .12s,border-color .12s,transform .12s}.dots i.on{background:var(--acc2);border-color:var(--acc2);transform:scale(1.08)}
+.dots.bad{animation:shake .32s}.dots.bad i{border-color:var(--crim)}.dots.bad i.on{background:var(--crim)}
+@keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:280px;margin:0 auto}
+.keys .k{height:62px;min-height:62px;border-radius:50%;width:62px;justify-self:center;font-size:24px;font-weight:600;background:var(--raise);border:1px solid var(--line);box-shadow:none;padding:0}
+.keys .k:active:not(:disabled){background:var(--accs);border-color:var(--acc2);transform:scale(.96)}
+.keys .kf{background:transparent;border-color:transparent;color:var(--ink2)}.keys .k svg.i{width:24px;height:24px}
+.keys .kgo{color:var(--acc2)}.keys:has(button:disabled) .k{opacity:.45}
 button,a,input,select{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 @media(max-width:1000px){.hero{grid-template-columns:1fr}.col2{grid-template-columns:1fr}.fbar{grid-template-columns:1fr auto}.fbar .search{grid-column:1/-1}}
 @media(max-width:820px){
@@ -174,24 +192,52 @@ button,a,input,select{touch-action:manipulation;-webkit-tap-highlight-color:tran
 /* Toolbars: search on its own row, the other controls share the next. */
  .tbar{gap:8px}.tbar .grow{flex:1 1 100%;min-width:0}.tbar>select,.tbar>.dd,.tbar>button{flex:1 1 0;min-width:0}
  .strip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;margin-top:14px;padding-top:14px}.strip .bar{grid-column:1/-1;grid-row:2;min-width:0}.strip>.mut{grid-row:3}.strip>.pill{grid-row:3;justify-self:end}
-/* Reminder cards: three equal actions under the name. */
- .rem .row{row-gap:6px}.rem .racts{width:100%;display:grid;grid-template-columns:1fr 1fr auto;margin:4px 0 0}.rem .racts>*{width:100%}
+/* Reminder card: number | name | days, balance line, a 3-line message preview, then three equal actions. */
+ .rem{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"no name pill" "no meta meta" "msg msg msg" "act act act" "sent sent sent";gap:4px 12px;align-items:center;padding:14px}
+ .rem>.row{display:contents}.rem .sno{grid-area:no;align-self:start}.rem .lnk{grid-area:name;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}.rem .row>.pill{grid-area:pill}
+ .rem .row>.num:not(.sno){grid-area:meta;font-size:12.5px}.rem .msg{grid-area:msg;margin-top:8px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;line-height:1.45;padding:0 10px;border:8px solid var(--sunk);border-width:8px 2px;box-shadow:0 0 0 1px var(--line)}
+ .rem .racts{grid-area:act;display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin:8px 0 0;width:auto}.rem .racts>*{width:100%;min-height:40px}.rem>.ok{grid-area:sent}
+/* Tables become two-line rows. */
+ table.recent thead{display:none}table.recent,table.recent tbody{display:block}
+ table.recent tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"no who amt" "no date amt";gap:2px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}table.recent tr:last-child{border-bottom:0}
+ table.recent td{padding:0;border:0}table.recent td.c-no{grid-area:no;width:auto;align-self:start}table.recent td.c-who{grid-area:who;min-width:0;overflow:hidden;text-overflow:ellipsis}table.recent td.c-date{grid-area:date;font-size:12.5px;color:var(--mut)}table.recent td.r{grid-area:amt;font-weight:700;font-size:15px}
+ table.log,table.log tbody{display:block}table.log tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line)}table.log tr:last-child{border-bottom:0}
+ table.log td{padding:0;border:0;white-space:normal}table.log td:empty{display:none}table.log td:nth-child(2){grid-row:1;grid-column:1;font-weight:600}table.log td:nth-child(4){grid-row:1;grid-column:2}table.log td:nth-child(3),table.log td:nth-child(1),table.log td:nth-child(5){grid-column:1/-1}table.log td:nth-child(1){order:9}
+ tbody tr:hover{background:transparent}
+/* Home: two KPI columns, tighter cards. */
+ .kpis{grid-template-columns:1fr 1fr}.kpi{padding:12px 14px}.kpi b{font-size:18px;margin-top:2px}
+ .card{margin-bottom:12px}.card-h{margin-bottom:12px}.card-h h2,.card>h2{font-size:16px}
+ .hero-sub{gap:6px 14px;margin:10px 0 14px}.hero .row:first-child{row-gap:6px}
 /* Bottom nav: a pill behind the active icon. */
  aside nav button svg.i{box-sizing:content-box;padding:4px 16px;border-radius:99px;transition:background .15s}aside nav button.on svg.i{background:var(--accs)}
  .app{display:block}aside{position:fixed;bottom:0;top:auto;left:0;right:0;height:auto;border:0;border-top:1px solid var(--line);z-index:20;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(12px)}
  aside .brand,aside .foot{display:none}aside nav{flex-direction:row;justify-content:space-around}
  aside nav button{flex-direction:column;gap:3px;padding:6px 4px;font-size:11px;flex:1;align-items:center}aside nav button svg.i{width:22px;height:22px}aside nav button.on{background:transparent;color:var(--acc2)}aside nav button.on::before{display:none}
- main{padding:14px 14px 104px}h1{font-size:22px}#toast{bottom:88px}.top{margin-bottom:16px}.top .brand{display:flex;margin:0;padding:4px;font-size:0}.top .brand small,.top .brand span{display:none}
+ main{padding:14px 14px 104px}body{line-height:1.45}h1{font-size:22px}#toast{bottom:88px}.top{margin-bottom:16px}.top .brand{display:flex;margin:0;padding:4px;font-size:0}.top .brand small,.top .brand span{display:none}
  .big{font-size:36px}.card{padding:16px}
  .loan{grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px}.loan .nocol{align-self:start;padding-top:1px}.loan .hide{display:none}.loan .mob{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px;font-size:13px}
  .chead{display:none}.cgrid{--cols:auto minmax(0,1fr) auto}
- .crow{grid-template-columns:auto minmax(0,1fr) auto;gap:10px 12px;padding:14px 16px}.crow .nocol{grid-row:1/3;align-self:start;padding-top:1px}.crow .bal{text-align:right}.crow .amt{grid-column:2}.crow .acts{grid-column:3;width:142px}
+ .crow{grid-template-columns:auto minmax(0,1fr) auto;gap:8px 12px;padding:12px 14px;min-height:0}.crow .who .lnk{font-size:15px}.crow .bal{font-size:15px}.crow .nocol{grid-row:1/3;align-self:start;padding-top:1px}.crow .bal{text-align:right}.crow .amt{grid-column:2}.crow .acts{grid-column:3;width:142px}
  .crow.done .got{justify-content:flex-start}
  .fbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.fbar>.search,.fbar>.seg{grid-column:1/-1}.fbar>.seg{order:3;display:flex;justify-self:stretch}.fbar .seg button{flex:1;min-height:38px}.fbar>.dd,.fbar>.dd>button{width:100%}.fbar>.datein{width:100%;min-width:0}.dd{min-width:0}
- table.att thead{display:none}table.att,table.att tbody{display:block}
- table.att tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;padding:12px 4px;border-bottom:1px solid var(--line)}
- table.att td{border:0;padding:0;white-space:normal}table.att td.c-area,table.att td.c-last{display:none}table.att td.c-no{grid-row:1/3;width:auto}table.att td.acts{grid-column:2/-1;margin-top:8px}table.att td.acts .row{justify-content:flex-start}
  .mini{grid-template-columns:1fr 1fr}.pay{grid-template-columns:1fr 1fr}
+ #m>.seg{display:flex;width:100%}#m>.seg button{flex:1;padding:5px 4px;justify-content:center}
+ .btns3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.btns3>*{width:100%;margin:0;padding:6px 8px;font-size:13px}
+ .drawer-h h2{font-size:19px;line-height:1.25}
+/* Ledger: two lines per entry (date, mode, remark, amount / number, balance, actions). */
+ table.ledger thead{display:none}table.ledger,table.ledger tbody{display:block}
+ table.ledger tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}table.ledger tr:last-child{border-bottom:0}
+ table.ledger td{padding:0;border:0;max-width:none!important}
+ table.ledger td:nth-child(1){grid-row:2;grid-column:1;color:var(--mut);font-size:12.5px}table.ledger td:nth-child(1)::before{content:"#"}
+ table.ledger td:nth-child(2){grid-row:1;grid-column:1;font-weight:600}table.ledger td:nth-child(4){grid-row:1;grid-column:2;color:var(--mut);font-size:12.5px}
+ table.ledger td:nth-child(5){grid-row:1;grid-column:3;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important}
+ table.ledger td:nth-child(3){grid-row:1;grid-column:4;font-weight:700;font-size:15px}
+ table.ledger td:nth-child(6){grid-row:2;grid-column:2/4;color:var(--mut);font-size:12.5px;text-align:left}table.ledger td:nth-child(6):not(:empty)::before{content:"Balance "}
+ table.ledger td:nth-child(7){grid-row:2;grid-column:4}table.ledger td.acts .row{gap:2px}table.ledger td.acts button{min-height:30px;padding:2px 8px}
+ table.ledger tr.void td.why{grid-row:2;grid-column:2/-1;white-space:normal!important}table.ledger tr.void td:nth-child(6):empty{display:none}
+ #lock{padding:16px}#lock .lbox{border:0;background:transparent;box-shadow:none;padding:12px 8px}.keys{gap:14px 18px}.keys .k{width:70px;height:70px;min-height:70px}
+ dialog.cfm{width:100vw;max-width:100vw;margin:auto 0 0 0;border-radius:20px 20px 0 0;border-width:1px 0 0;padding:20px 16px calc(16px + env(safe-area-inset-bottom,0px));max-height:90dvh;overflow:auto}
+ dialog.cfm>.row{flex-direction:column-reverse;align-items:stretch;gap:8px}dialog.cfm>.row>button{width:100%;min-height:46px}
  dialog.drawer{width:100vw;margin:auto 0 0 0;height:auto;max-height:94dvh;border-radius:20px 20px 0 0;border-width:1px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px))}
 }
 @media(pointer:coarse){button,.btn{min-height:42px}button.s{min-height:36px}button.ic{width:42px;height:42px}input,select,textarea{font-size:16px;min-height:44px}aside nav button{min-height:54px}#menu button{padding:12px}}
@@ -202,7 +248,7 @@ button,a,input,select{touch-action:manipulation;-webkit-tap-highlight-color:tran
 <dialog id="dlg" class="drawer" aria-label="Loan"></dialog><dialog id="cfm" class="cfm"></dialog>
 <div id="menu" hidden></div>
 <div id="toast" role="status" aria-live="polite" hidden></div><div id="tip" class="tip" hidden></div>
-<div id="lock" hidden role="dialog" aria-modal="true" aria-label="App locked"><div class="lbox"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#8B5CF6"/><path d="M7.5 8h4.6l5.2 16h-4.6z" fill="#fff" fill-opacity=".55"/><path d="M19.9 8h4.6l-5.2 16h-4.6z" fill="#fff"/></svg><h2>VSM Finance</h2><p class="mut" id="lmsg">Enter your PIN</p><input id="lpin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN" enterkeyhint="go"><button class="p" id="lgo" style="width:100%;margin-top:12px">Unlock</button></div></div>
+<div id="lock" hidden role="dialog" aria-modal="true" aria-label="App locked"><div class="lbox"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#8B5CF6"/><path d="M7.5 8h4.6l5.2 16h-4.6z" fill="#fff" fill-opacity=".55"/><path d="M19.9 8h4.6l-5.2 16h-4.6z" fill="#fff"/></svg><h2 id="lbiz">VSM Finance</h2><p class="mut" id="lmsg" aria-live="polite">Enter your PIN</p><div class="dots" id="ldots" aria-hidden="true"></div><div class="keys" role="group" aria-label="PIN keypad"><button type="button" class="k" data-k="1" aria-label="1">1</button><button type="button" class="k" data-k="2" aria-label="2">2</button><button type="button" class="k" data-k="3" aria-label="3">3</button><button type="button" class="k" data-k="4" aria-label="4">4</button><button type="button" class="k" data-k="5" aria-label="5">5</button><button type="button" class="k" data-k="6" aria-label="6">6</button><button type="button" class="k" data-k="7" aria-label="7">7</button><button type="button" class="k" data-k="8" aria-label="8">8</button><button type="button" class="k" data-k="9" aria-label="9">9</button><button type="button" class="k kf" data-k="del" aria-label="Delete last digit"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5H9l-7 7 7 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="m17.5 9.5-5 5m0-5 5 5"/></svg></button><button type="button" class="k" data-k="0" aria-label="0">0</button><button type="button" class="k kf kgo" data-k="go" id="lgo" aria-label="Unlock"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div></div></div>
 <div id="gate" hidden role="alertdialog" aria-modal="true" aria-labelledby="gate_h"><div class="lbox"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#8B5CF6"/><path d="M7.5 8h4.6l5.2 16h-4.6z" fill="#fff" fill-opacity=".55"/><path d="M19.9 8h4.6l-5.2 16h-4.6z" fill="#fff"/></svg><h2 id="gate_h"></h2><p class="mut"></p><button class="p" id="gate_go" style="width:100%;margin-top:12px">Reload</button></div></div>
 <input id="fx" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
 <!--SCRIPTS-->

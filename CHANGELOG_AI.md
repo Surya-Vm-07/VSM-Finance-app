@@ -5,6 +5,27 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-21 · Claude Code · Loan Desk: phone layout pass, PIN keypad, payment-loss fix
+
+**Asked:** the phone layout looked bad (screenshot of Needs attention with big gaps and wrapped actions); fix line
+spacing and layout on every page; make PIN entry easy and open the app as soon as the PIN is entered.
+
+**Done** (`apps/loan-desk`; findings D8–D10 in AUDIT_REPORT.md §8.1)
+- Phone tiles (rendered when `PHONE` = `max-width: 820px` matches, re-rendered on change) for Needs attention and
+  Loans; CSS grids for Reminders, Recent payments, audit log and the loan ledger; 2-column KPIs; phone-width chart;
+  Home shows 12 overdue with "Show all N"; bottom-sheet dialogs (primary action on top) and menus.
+- Lock screen: on-screen keypad with dots, opens on the last digit (`sec.len`), hardware keys work, shake and
+  countdown on wrong tries; PIN dialogs use the numeric keyboard.
+- D8 (High): a payment confirmed in a question could go into a loan object an Excel merge had already replaced,
+  so it vanished after a "recorded" toast. All money paths re-read the live loan after each question.
+- D9/D10: `[hidden]` now always hides (the area search never filtered); phone keyboard no longer closes menus.
+
+**Verified:** typecheck pass; `npm test` 316/316; acceptance 124/124; Loan Desk e2e green 3 runs in a row with the
+new deterministic merge-during-question step (which fails on the old code every run); ESLint clean; phone
+screenshots at 412 and 360 px and desktop reviewed (fake data only).
+
+---
+
 ## 2026-12-21 · Claude Code · Loan Desk: No. column, security sweep, phone layout
 
 **Asked:** show the loan number as a serial-number column on the left; analyse the whole app for loopholes and

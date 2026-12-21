@@ -77,7 +77,7 @@ export function cleanState(o) {
       }
     : null;
   const q = o.sec && typeof o.sec === 'object' && typeof o.sec.salt === 'string' && typeof o.sec.hash === 'string' && o.sec.salt.length < 64 && o.sec.hash.length < 128
-    ? { salt: o.sec.salt, hash: o.sec.hash, iter: num(o.sec.iter, 1e5, 2e6, 2e5), fails: num(o.sec.fails, 0, 1e6, 0), until: num(o.sec.until, 0, 9e15, 0) }
+    ? { salt: o.sec.salt, hash: o.sec.hash, iter: num(o.sec.iter, 1e5, 2e6, 2e5), fails: num(o.sec.fails, 0, 1e6, 0), until: num(o.sec.until, 0, 9e15, 0), len: num(o.sec.len, 0, 8, 0) }
     : null;
   return {
     v: 3,

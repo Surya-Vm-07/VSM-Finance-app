@@ -190,14 +190,20 @@ async function phone(browser) {
     await addLoan({ no: '205', name: 'Test Borrower A', amount: '2000', area: 'Sholai', start: daysAgo(20) });
     await closeDrawer();
     await nav('Home');
-    const row = p.locator('table.att tr', { hasText: 'Old Debtor' });
+    const row = p.locator('.arow', { hasText: 'Old Debtor' });
     await row.locator('.pill.high').waitFor();
-    await p.locator('table.att tr', { hasText: 'Test Borrower A' }).locator('.pill.mid').waitFor();
+    await p.locator('.arow', { hasText: 'Test Borrower A' }).locator('.pill.mid').waitFor();
     await p.locator('#aq').fill('deepak');
-    await p.locator('table.att tbody tr').first().waitFor();
-    if ((await p.locator('table.att tbody tr').count()) !== 1) throw new Error('search did not filter');
+    await p.locator('.arow').first().waitFor();
+    if ((await p.locator('.arow').count()) !== 1) throw new Error('search did not filter');
     await p.locator('#aq').fill('');
-    await p.locator('table.att tr', { hasText: 'Test Borrower A' }).getByRole('button', { name: '2 active loans' }).click();
+    // Area picker: typing narrows the list (hidden options must really disappear).
+    await p.locator('#dd_attention').click();
+    await p.locator('#msq').fill('deepa');
+    const vis = await p.locator('#menu [data-a=setarea]').evaluateAll((xs) => xs.filter((x) => x.offsetParent !== null).map((x) => x.dataset.f));
+    if (vis.length !== 1 || vis[0] !== 'deepakudi') throw new Error('area search shows ' + JSON.stringify(vis));
+    await p.keyboard.press('Escape');
+    await p.locator('.arow', { hasText: 'Test Borrower A' }).getByRole('button', { name: '2 active loans' }).click();
     await expectText('Combined balance', cfm);
     await expectText('₹11,800', cfm);
     await choose('Close');
@@ -237,11 +243,17 @@ async function phone(browser) {
     await choose('Save');
     await toast(/PIN saved/);
     await p.getByRole('button', { name: 'Lock now' }).click();
-    await p.locator('#lpin').fill('1111');
-    await p.locator('#lgo').click();
+    const tap = async (pin) => { for (const d of pin) await p.locator(`#lock .k[data-k="${d}"]`).click(); };
+    // Four taps and no Unlock press: the lock checks on the last digit.
+    await tap('1111');
     await p.locator('#lmsg', { hasText: 'Wrong PIN' }).waitFor();
-    await p.locator('#lpin').fill('2580');
-    await p.locator('#lgo').click();
+    if (await p.locator('#lgo').isVisible()) throw new Error('the arrow key shows although the PIN length is known');
+    await tap('2580');
+    await expectText('Excel & settings');
+    // The hardware keyboard works too.
+    await p.getByRole('button', { name: 'Lock now' }).click();
+    await p.locator('#lock').waitFor();
+    await p.keyboard.type('2580');
     await expectText('Excel & settings');
   });
 
@@ -261,9 +273,8 @@ async function phone(browser) {
     await p.evaluate(() => navigator.serviceWorker.ready);
     await ctx.setOffline(true);
     await p.reload();
-    await p.locator('#lpin').waitFor({ timeout: 8000 });
-    await p.locator('#lpin').fill('2580');
-    await p.locator('#lgo').click();
+    await p.locator('#lock .k[data-k="2"]').waitFor({ timeout: 8000 });
+    for (const d of '2580') await p.locator(`#lock .k[data-k="${d}"]`).click();
     await expectText('Collected today');
     await ctx.setOffline(false);
   });
@@ -364,10 +375,24 @@ async function desktop(browser, xlsxPath) {
   await step('an edit made in Excel merges into the app without losing the app\'s own new payment', async () => {
     // Excel adds a payment for B while the app (busy) records one for A; nothing may be lost.
     await excelEdit([{ sheet: '202', addr: 'B6', date: '2026-01-05' }, { sheet: '202', addr: 'C6', value: 99 }]);
-    await payInDrawer('Test Borrower A', '12');
+    // Hold the "Already paid on this day" question open past one Excel poll (every 3 s), so the merge
+    // replaces the loan objects while the question is open. The payment must still land.
+    await nav('Loans');
+    await p.getByRole('button', { name: 'Test Borrower A', exact: true }).first().click();
+    await p.locator('#pa').fill('12');
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await expectText('Already paid on this day', cfm);
+    await p.waitForTimeout(4500);
+    await choose('Record another payment');
+    await toast(/₹12 from Test Borrower A #201 recorded/);
     await p.keyboard.press('Escape');
-    await toast(/Saved to VSM Finance.xlsx/);
-    const book = await readBook();
+    // Wait on the file itself: the "Saved" toast can be replaced by the payment's Undo toast when the
+    // Excel poll lands first, so it is not a reliable signal.
+    let book = await readBook();
+    for (let i = 0; i < 60 && !(book['202'].pays.includes(99) && book['201'].pays.includes(12)); i++) {
+      await p.waitForTimeout(250);
+      book = await readBook();
+    }
     if (!book['202'].pays.includes(99)) throw new Error('Excel edit lost: ' + JSON.stringify(book['202'].pays));
     if (!book['201'].pays.includes(12)) throw new Error('app payment lost: ' + JSON.stringify(book['201'].pays));
   });
