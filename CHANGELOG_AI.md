@@ -5,6 +5,24 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-26 · Claude Code · Loan Desk: loan-number order, unread sheets, chart
+
+**Asked:** loans in ascending number order by default; the workbook has 340 loans but nothing shows after 325; fix the graph.
+
+**Done** (`apps/loan-desk`; findings E1–E3 in AUDIT_REPORT.md §8.2)
+- Needs attention, Remind and Collect default to loan-number order (Loans already did). Collect no longer groups by
+  area or moves paid loans to the bottom.
+- Parser: header look-alikes, two-digit years, month names, header-less sheets. Unread loan sheets are named in a
+  banner with reasons, kept across reloads.
+- E2: a save could overwrite a user's own column (Work, Native, Date, Mobile, Address, Notes defaults). Fixed.
+- Chart: axis fits the tallest bar, average label off the bars, empty days marked and dated.
+
+**Verified:** typecheck; `npm test` 321/321; acceptance 124/124; e2e; a fake 240-sheet workbook imported on desktop and phone.
+
+**Open:** why 326–340 are missing in the developer's own book is not confirmed (HANDOFF debt 36).
+
+---
+
 ## 2026-12-21 · Claude Code · Loan Desk: phone layout pass, PIN keypad, payment-loss fix
 
 **Asked:** the phone layout looked bad (screenshot of Needs attention with big gaps and wrapped actions); fix line

@@ -2,6 +2,8 @@
 let INTEG = reconcile(S.loans, today());
 let integSeen = false;
 let parseNotes = [];
+/** Loan-looking sheets the last Excel read could not import: [{sheet, why}]. Kept across reloads. */
+let MISSED = [];
 function runIntegrity() {
   INTEG = reconcile(S.loans, today());
   return INTEG;
@@ -107,6 +109,8 @@ async function disconnectXl() {
  */
 function ingest(parsed, buf, meta, source, name) {
   parseNotes = [...parsed.skipped, ...parsed.warnings];
+  MISSED = parsed.missed || [];
+  idbSet('missed', { MISSED, parseNotes }).catch(() => {});
   const plan = planSync(S, parsed.loans, 'excel', Date.now());
   if (plan.review) {
     REVIEW = { parsed, buf, meta, source, name, report: plan.report };

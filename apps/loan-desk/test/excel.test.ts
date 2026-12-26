@@ -91,7 +91,83 @@ describe('Excel read/write', () => {
     ws.getRow(2).values = [9, '', '', '', 'abc', ''];
     const r = parseWorkbook(wb);
     expect(r.loans).toEqual([]);
-    expect(r.skipped).toEqual(['Notes: not a loan sheet', '9: missing name, amount or date']);
+    expect(r.skipped).toEqual([
+      'Notes: not a loan sheet (row 1 needs "No" and "Name" headers; it has: hello)',
+      '9: missing name, amount or date (no name in row 2; loan amount "abc" is not a number; no loan date in row 2 and no payments to take it from)',
+    ]);
+    // Only the loan-looking sheet is flagged for the "not imported" banner.
+    expect(r.missed).toEqual([{ sheet: '9', why: expect.stringMatching(/^missing name/) }]);
+  });
+
+  it('reads sheets whose headers are spelled differently (No., S.No, Customer Name, Amount (₹), Phone No)', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('326');
+    ws.getRow(1).values = ['S.No', 'Customer Name', 'Occupation', 'Area', 'Amount (₹)', 'Loan Date', 'Phone No'];
+    ws.getRow(2).values = [326, 'Test Borrower N', 'Shop', 'Sholai', 10000, '24/12/26', 9876543210];
+    ws.getCell('B5').value = '25-Dec-26';
+    ws.getCell('C5').value = 100;
+    const r = parseWorkbook(await roundTrip(wb));
+    expect(r.skipped).toEqual([]);
+    expect(r.loans[0]).toMatchObject({ no: '326', name: 'Test Borrower N', work: 'Shop', native: 'Sholai', principal: 1000000, start: '2026-12-24', phone: '9876543210' });
+    expect(r.loans[0].pays).toEqual([['2026-12-25', 10000]]);
+    // Writing back keeps the same columns (no duplicate "Mobile" header added).
+    applyToWorkbook(wb, [{ ...r.loans[0], pays: r.loans[0].pays.map(([d, a], i) => ({ id: 'p' + i, d, a, m: 'CASH', n: '', at: i, src: 'xl', v: null })) }], []);
+    expect(ws.getCell('G1').value).toBe('Phone No');
+    expect(ws.getCell('G2').value).toBe(9876543210);
+  });
+
+  it('reads a hand-made sheet with no header row by position', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('327');
+    ws.getRow(2).values = [327, 'Test Borrower P', 'Shop', 'Sholai', 5000, '01/12/2026'];
+    ws.getCell('B5').value = '02/12/2026';
+    ws.getCell('C5').value = 100;
+    // Not positional: row 1 is a title and row 2 holds the headers.
+    const t = wb.addWorksheet('328');
+    t.getCell('A1').value = 'Loan book';
+    t.getRow(2).values = ['No', 'Name', 'Work', 'Native', 'Amount', 'Date'];
+    const r = parseWorkbook(await roundTrip(wb));
+    expect(r.loans.map((l) => [l.no, l.name, l.principal, l.start])).toEqual([['327', 'Test Borrower P', 500000, '2026-12-01']]);
+    expect(r.missed.map((m) => m.sheet)).toEqual(['328']);
+  });
+
+  it('a header-less sheet is still read after the app has saved it', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('327');
+    ws.getRow(2).values = [327, 'Test Borrower P', 'Shop', 'Sholai', 5000, '01/12/2026'];
+    const first = parseWorkbook(wb).loans[0];
+    applyToWorkbook(wb, [{ ...first, pays: [pay('2026-12-02', 10000)] }], []);
+    const again = parseWorkbook(await roundTrip(wb));
+    expect(again.skipped).toEqual([]);
+    expect(again.loans[0]).toMatchObject({ no: '327', name: 'Test Borrower P', principal: 500000, start: '2026-12-01', pays: [['2026-12-02', 10000]] });
+  });
+
+  it('an exact header beats a look-alike to its left, so a save never overwrites the other column', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('5');
+    ws.getRow(1).values = ['No', 'Name', 'Area', 'Native', 'Amount', 'Date'];
+    ws.getRow(2).values = [5, 'Test Borrower Q', 'Route 7', 'Sholai', 5000, '01/12/2026'];
+    const l = parseWorkbook(wb).loans[0];
+    expect(l.native).toBe('Sholai');
+    applyToWorkbook(wb, [{ ...l, pays: [] }], []);
+    expect(ws.getCell('C2').value).toBe('Route 7');
+    // The usual Mobile column is taken by the user's own "Interest": Mobile goes to the next free one.
+    ws.getCell('G1').value = 'Interest';
+    ws.getCell('G2').value = 250;
+    for (const c of ['H1', 'I1', 'H2', 'I2']) ws.getCell(c).value = null;
+    applyToWorkbook(wb, [{ ...l, phone: '9876543210', pays: [] }], []);
+    expect(ws.getCell('G2').value).toBe(250);
+    expect([ws.getCell('H1').value, ws.getCell('H2').value]).toEqual(['Mobile', 9876543210]);
+  });
+
+  it('flags a new loan sheet with no loan date and no payments', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('340');
+    ws.getRow(1).values = ['No', 'Name', 'Work', 'Native', 'Amount', 'Date'];
+    ws.getRow(2).values = [340, 'Test Borrower Z', '', '', 5000, ''];
+    const r = parseWorkbook(await roundTrip(wb));
+    expect(r.loans).toEqual([]);
+    expect(r.missed).toEqual([{ sheet: '340', why: 'missing name, amount or date (no loan date in row 2 and no payments to take it from)' }]);
   });
 
   it('removes sheets of loans deleted in the app', () => {

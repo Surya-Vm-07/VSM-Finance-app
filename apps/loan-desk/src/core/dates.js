@@ -89,6 +89,14 @@ export const fmtLong = (s) => `${fmtShort(s)} ${s.slice(0, 4)}`;
 /** Works for Dates from any realm (ExcelJS may run in another one). */
 export const isDate = (v) => Object.prototype.toString.call(v) === '[object Date]';
 
+const MONTH_NAMES = 'january february march april may june july august september october november december'.split(' ');
+/** "Dec", "december", "Sept" → 12, 12, 9: three or more letters of a month's name; anything else → 0. */
+const monthNo = (t) => {
+  const k = String(t).toLowerCase();
+  return k.length >= 3 ? MONTH_NAMES.findIndex((m) => m.startsWith(k)) + 1 : 0;
+};
+/** Two-digit years are this century (a loan book has no 1920s dates). */
+const yr = (y) => (y.length === 2 ? `20${y}` : y);
 export function toISODate(v) {
   if (v === null || v === undefined || v === '') return '';
   if (isDate(v)) return Number.isNaN(v.getTime()) ? '' : fromMs(Date.UTC(v.getUTCFullYear(), v.getUTCMonth(), v.getUTCDate()));
@@ -97,9 +105,21 @@ export function toISODate(v) {
   let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s);
   let iso = m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : '';
   if (!m) {
-    m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/.exec(s);
-    iso = m ? `${m[3]}-${pad(m[2])}-${pad(m[1])}` : '';
+    // Day first, as typed in India: 24/12/2026, 24-12-26, 24.12.26
+    m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)/.exec(s);
+    iso = m ? `${yr(m[3])}-${pad(m[2])}-${pad(m[1])}` : '';
   }
+  if (!m) {
+    // Month names: 24 Dec 2026, 24-Dec-26, 3rd Sept 2026, Dec 24, 2026
+    m = /^(\d{1,2})(?:st|nd|rd|th)?[\s\-/.]*([a-z]{3,9})[\s\-/.,]*(\d{4}|\d{2})(?!\d)/i.exec(s);
+    if (m && monthNo(m[2])) iso = `${yr(m[3])}-${pad(monthNo(m[2]))}-${pad(m[1])}`;
+    else {
+      m = /^([a-z]{3,9})[\s\-/.]*(\d{1,2})(?:st|nd|rd|th)?[\s,]+(\d{4}|\d{2})(?!\d)/i.exec(s);
+      if (m && monthNo(m[1])) iso = `${yr(m[3])}-${pad(monthNo(m[1]))}-${pad(m[2])}`;
+    }
+  }
+  // An Excel serial stored as text: "46015"
+  if (!iso && /^\d{5}$/.test(s)) return toISODate(Number(s));
   return isISODate(iso) ? iso : '';
 }
 

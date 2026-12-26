@@ -108,13 +108,69 @@ export function cellValue(c) {
   return v === undefined ? null : v;
 }
 
+/*
+ * Header names as people actually type them: "No.", "S.No", "Loan No", "Customer Name", "Amount (₹)",
+ * "Loan Date", "Phone No", "Area". Each is folded (case, dots, brackets, ₹) and mapped to one field.
+ * The exact name ("Native") beats a look-alike ("Area") wherever it stands; then the first match wins.
+ */
+const HEAD_ALIASES = {
+  no: ['no', 's no', 'sno', 'sl no', 'slno', 'sr no', 'srno', 'loan no', 'loan number', 'number', 'num', 'account no', 'ac no', 'a c no', 'card no', 'id', '#'],
+  name: ['name', 'customer', 'customer name', 'borrower', 'borrower name', 'party', 'party name', 'client', 'client name', 'full name'],
+  work: ['work', 'occupation', 'business', 'job', 'profession'],
+  native: ['native', 'area', 'place', 'village', 'town', 'route', 'location', 'city', 'line'],
+  amount: ['amount', 'loan amount', 'loan amt', 'amt', 'principal', 'given amount'],
+  date: ['date', 'loan date', 'start date', 'date of loan', 'issue date', 'given date', 'start', 'disbursed', 'disbursal date'],
+  mobile: ['mobile', 'phone', 'whatsapp', 'mobile no', 'phone no', 'mobile number', 'phone number', 'cell', 'cell no', 'contact', 'contact no', 'ph', 'ph no'],
+  address: ['address', 'addr', 'full address'],
+  notes: ['notes', 'note', 'remarks', 'remark', 'comments', 'comment'],
+};
+const HEAD_KEY = new Map(Object.entries(HEAD_ALIASES).flatMap(([k, names]) => names.map((n) => [n, k])));
+export const headKey = (v) =>
+  HEAD_KEY.get(
+    String(v ?? '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/\(.*?\)|₹|rs\.?(?=\s|$)/g, ' ')
+      .replace(/[^a-z0-9#]+/g, ' ')
+      .trim(),
+  ) || '';
 const headers = (ws) => {
   const h = Object.create(null); // header text is untrusted: no prototype to pollute
+  const alias = [];
   for (let c = 1; c <= 15; c++) {
     const v = cellValue(ws.getCell(1, c));
-    if (v != null && v !== '') h[String(v).trim().toLowerCase()] = c;
+    const k = headKey(v);
+    if (!k) continue;
+    if (String(v).trim().toLowerCase() === k) h[k] = h[k] || c;
+    else alias.push([k, c]);
   }
+  for (const [k, c] of alias) if (!h[k]) h[k] = c;
   return h;
+};
+/** The standard columns, used when a hand-made sheet has no headers at all. */
+const POSITIONS = Object.freeze({ no: 1, name: 2, work: 3, native: 4, amount: 5, date: 6, mobile: 7, address: 8, notes: 9 });
+/** Nothing in A1:F1, but the sheet is named like a loan and row 2 has a name (B) and an amount (E). */
+const looksPositional = (ws) => {
+  if (!LOAN_SHEET.test(ws.name)) return false;
+  for (let c = 1; c <= 6; c++) if ((cellValue(ws.getCell(1, c)) ?? '') !== '') return false;
+  const name = cellValue(ws.getCell(2, 2));
+  const amt = cellPaise(cellValue(ws.getCell(2, 5))).p;
+  return typeof name === 'string' && !!name.trim() && !/^\d+$/.test(name.trim()) && amt !== null && amt > 0;
+};
+/** Row 1 as typed, for a skip reason the user can act on. */
+const headerText = (ws) => {
+  const out = [];
+  for (let c = 1; c <= 9; c++) {
+    const v = cellValue(ws.getCell(1, c));
+    if (v != null && v !== '') out.push(String(v).trim().slice(0, 20));
+  }
+  return out.join(', ') || 'nothing';
+};
+/** A sheet meant to be a loan: named like a loan number, or with a No or Name header. Summary sheets are not. */
+const LOAN_SHEET = /^\s*[A-Za-z]{0,4}[\s-]*\d{1,6}\s*$/;
+const looksLikeLoan = (ws) => {
+  const h = headers(ws);
+  return LOAN_SHEET.test(ws.name) || 'no' in h || 'name' in h;
 };
 
 /** The total cell: {row, end} where C<row> = SUM(C5:C<end>), or null if the sheet has none. */
@@ -149,15 +205,21 @@ export function parseWorkbook(wb) {
   const loans = [];
   const skipped = [];
   const warnings = [];
+  const missed = []; // loan-looking sheets that were not imported: {sheet, why}
+  const skip = (ws, why) => {
+    skipped.push(`${ws.name}: ${why}`);
+    if (looksLikeLoan(ws)) missed.push({ sheet: ws.name, why });
+  };
   wb.eachSheet((ws) => {
-    const h = headers(ws);
+    let h = headers(ws);
+    if (!('no' in h) && !('name' in h) && looksPositional(ws)) h = { ...POSITIONS, ...h };
     if (!('no' in h) || !('name' in h)) {
-      skipped.push(`${ws.name}: not a loan sheet`);
+      skip(ws, `not a loan sheet (row 1 needs "No" and "Name" headers; it has: ${headerText(ws)})`);
       return;
     }
     const g = (k) => (h[k] ? cellValue(ws.getCell(2, h[k])) : null);
     const T = (v) => (v == null ? '' : isDate(v) ? toISODate(v) : String(fromFormulaSafe(String(v).trim())).trim());
-    let ph = g('mobile') ?? g('phone') ?? g('whatsapp');
+    let ph = g('mobile');
     ph = typeof ph === 'number' ? String(Math.round(ph)) : T(ph);
     const amt = cellPaise(g('amount'));
     const l = {
@@ -198,13 +260,17 @@ export function parseWorkbook(wb) {
       const b = cellPaise(d5.result);
       if (b.p !== null) l.xlBal = b.p;
     }
-    if (!l.name || !l.principal || l.principal <= 0 || !l.start) {
-      skipped.push(`${ws.name}: missing name, amount or date`);
+    const why = [];
+    if (!l.name) why.push('no name in row 2');
+    if (!l.principal || l.principal <= 0) why.push(g('amount') == null || g('amount') === '' ? 'no loan amount in row 2' : `loan amount "${T(g('amount')).slice(0, 20)}" is not a number`);
+    if (!l.start) why.push(g('date') == null || g('date') === '' ? 'no loan date in row 2 and no payments to take it from' : `loan date "${T(g('date')).slice(0, 20)}" is not a date`);
+    if (why.length) {
+      skip(ws, `missing name, amount or date (${why.join('; ')})`);
       return;
     }
     loans.push(l);
   });
-  return { loans, skipped, warnings };
+  return { loans, skipped, warnings, missed };
 }
 
 const clone = (o) => JSON.parse(JSON.stringify(o ?? {}));
@@ -254,30 +320,40 @@ export function writeLoan(wb, l) {
     ws = wb.addWorksheet(String(l.sheet || l.no));
     initSheet(ws);
   }
+  if (looksPositional(ws)) ['No', 'Name', 'Work', 'Native', 'Amount', 'Date'].forEach((t, i) => (ws.getCell(1, i + 1).value = t));
   const hc = headers(ws);
+  const free = (c) => [1, 2].every((r) => (cellValue(ws.getCell(r, c)) ?? '') === '');
+  // A field's column: its header, else its usual column if that is free, else the next free one.
+  // A column someone uses for something else is never written to. 0 = no room.
   const col = (k, def, title) => {
     if (hc[k]) return hc[k];
-    hc[k] = def;
-    const c = ws.getCell(1, def);
+    let at = def;
+    while (at <= 15 && !free(at)) at++;
+    if (at > 15) return 0;
+    hc[k] = at;
+    const c = ws.getCell(1, at);
     c.value = title;
     c.style = clone(ws.getCell(1, 6).style);
-    return def;
+    return at;
   };
   const set = (c, v) => {
-    ws.getCell(2, c).value = v;
+    if (c) ws.getCell(2, c).value = v;
   };
   set(hc.no || 1, /^\d{1,15}$/.test(l.no) ? Number(l.no) : formulaSafe(l.no));
   set(hc.name || 2, formulaSafe(l.name));
-  set(hc.work || 3, xlText(l.work));
-  set(hc.native || 4, xlText(l.native));
+  if (hc.work || l.work) set(col('work', 3, 'Work'), xlText(l.work));
+  if (hc.native || l.native) set(col('native', 4, 'Native'), xlText(l.native));
   const amountCol = hc.amount || 5;
   set(amountCol, toRupeeNumber(l.principal));
-  const dc = ws.getCell(2, hc.date || 6);
-  dc.value = utc(l.start);
-  if (dc.numFmt !== 'dd/mm/yyyy') restyle(dc, { numFmt: 'dd/mm/yyyy' });
-  ws.getCell(2, col('mobile', 7, 'Mobile')).value = l.phone ? (/^\d{8,15}$/.test(l.phone) ? Number(l.phone) : formulaSafe(l.phone)) : null;
-  ws.getCell(2, col('address', 8, 'Address')).value = xlText(l.address);
-  ws.getCell(2, col('notes', 9, 'Notes')).value = xlText(l.notes);
+  const dateCol = col('date', 6, 'Date');
+  if (dateCol) {
+    const dc = ws.getCell(2, dateCol);
+    dc.value = utc(l.start);
+    if (dc.numFmt !== 'dd/mm/yyyy') restyle(dc, { numFmt: 'dd/mm/yyyy' });
+  }
+  set(col('mobile', 7, 'Mobile'), l.phone ? (/^\d{8,15}$/.test(l.phone) ? Number(l.phone) : formulaSafe(l.phone)) : null);
+  set(col('address', 8, 'Address'), xlText(l.address));
+  set(col('notes', 9, 'Notes'), xlText(l.notes));
 
   const pairs = livePairs(l);
   const n = pairs.length;

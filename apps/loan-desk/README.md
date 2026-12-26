@@ -35,7 +35,7 @@ written, a red banner says so and asks for a backup. Because the phone is the on
 ## Collect and areas
 
 On a phone (≤ 820 px) every list is a two-line tile: loan No. on the left, name over status, amount
-over actions. Home shows the 12 most overdue loans with "Show all"; menus and dialogs open as bottom
+over actions. Home shows the first 12 overdue loans with "Show all"; menus and dialogs open as bottom
 sheets so the keyboard cannot close them.
 
 
@@ -139,8 +139,13 @@ Never edit `dist/index.html` by hand. A changed script with a stale hash shows a
 Each loan is a sheet:
 
 - **Row 1** holds the headers: `No, Name, Work, Native, Amount, Date`, plus optional `Mobile, Address, Notes`.
-- **Row 2** holds the values.
+  Common spellings are read too (`S.No`, `Customer Name`, `Area`, `Loan Amount`, `Phone No`); an exact name wins
+  over a look-alike. A sheet named like a loan number with nothing in A1:F1 is read by position.
+- **Row 2** holds the values. Dates may be Excel dates or typed: `24/12/2026`, `24-12-26`, `24 Dec 2026`.
 - **Rows 5 and down** hold the payments, with the date in column B and the amount in column C.
+
+A loan sheet that cannot be read is named in a red banner; **Why** gives the reason. Lists are in loan-number order
+by default. The app never writes into a column that has another heading.
 
 Exports keep this layout, including the `SUM` formulas.
 

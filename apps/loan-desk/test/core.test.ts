@@ -52,6 +52,17 @@ describe('dates: UTC day arithmetic', () => {
     expect(toISODate(new Date(Date.UTC(2026, 11, 5)))).toBe('2026-12-05');
     expect(toISODate(46000)).toBe('2025-12-09');
     expect(toISODate('31/02/2026')).toBe('');
+    // Typed forms seen in real books: two-digit years, month names, a serial stored as text.
+    expect(toISODate('24/12/26')).toBe('2026-12-24');
+    expect(toISODate('24.12.26')).toBe('2026-12-24');
+    expect(toISODate('24-Dec-26')).toBe('2026-12-24');
+    expect(toISODate('24 December 2026')).toBe('2026-12-24');
+    expect(toISODate('3rd Sept 2026')).toBe('2026-09-03');
+    expect(toISODate('Dec 24, 2026')).toBe('2026-12-24');
+    expect(toISODate('46000')).toBe('2025-12-09');
+    expect(toISODate('24 Dex 2026')).toBe('');
+    expect(toISODate('24/12/2026x')).toBe('2026-12-24');
+    expect(toISODate('1/2/345')).toBe('');
     expect(toISODate(new Date('nope'))).toBe('');
   });
   it('counts collection days, skipping Sundays', () => {

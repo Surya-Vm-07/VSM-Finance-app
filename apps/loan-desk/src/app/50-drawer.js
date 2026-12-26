@@ -121,6 +121,13 @@ function openIntegrity() {
   });
   render();
 }
+function openMissed() {
+  ask({
+    title: `${MISSED.length} sheet${MISSED.length > 1 ? 's' : ''} not imported`,
+    body: `<p class="mut small" style="margin-top:0">Each loan sheet needs row 1 headers (No, Name, Amount, Date) and the values in row 2: a name, the loan amount and the loan date. Fix these in Excel and import the file again (Excel tab).</p><div style="max-height:46vh;overflow:auto">${MISSED.map((m) => `<div class="issue"><span class="pill high">#${esc(m.sheet)}</span><span style="flex:1">${esc(m.why)}</span></div>`).join('')}</div>`,
+    choices: [{ k: 'cancel', label: 'Close' }],
+  });
+}
 function multiDialog(id) {
   const g = multiLoans(items()).get(id);
   if (!g) return;

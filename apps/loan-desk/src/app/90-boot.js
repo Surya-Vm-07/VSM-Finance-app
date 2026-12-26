@@ -89,6 +89,12 @@ const A = {
   close: closeDlg,
   review: openReview,
   integ: openIntegrity,
+  missed: openMissed,
+  missedok: () => {
+    MISSED = [];
+    idbSet('missed', { MISSED, parseNotes }).catch(() => {});
+    render();
+  },
   integok: () => {
     integSeen = true;
     render();
@@ -451,6 +457,12 @@ async function boot() {
   (async () => {
     try {
       DIR = (await idbGet('dir')) || null;
+      const ms = await idbGet('missed');
+      if (ms && Array.isArray(ms.MISSED) && !MISSED.length) {
+        MISSED = ms.MISSED.filter((m) => m && typeof m.sheet === 'string' && typeof m.why === 'string').slice(0, 500);
+        if (!parseNotes.length && Array.isArray(ms.parseNotes)) parseNotes = ms.parseNotes.filter((x) => typeof x === 'string').slice(0, 500);
+        if (MISSED.length) render();
+      }
       const h = await idbGet('h');
       if (h && S.xl) {
         H = h;

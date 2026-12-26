@@ -146,3 +146,11 @@ row, and an active pill in the bottom nav.
 Phone layout: list tiles for Needs attention, Loans and Reminders; two-line rows for Recent payments, the audit
 log and the loan ledger; two-column KPIs; a narrower chart drawing so axis text stays readable; Home caps the
 attention list at 12 with "Show all"; dialogs and menus as bottom sheets; PIN keypad that opens on the last digit.
+
+### 8.2 Import and order pass (2026-12-26)
+
+| # | Severity | Finding | Fix | Test |
+|---|---|---|---|---|
+| E1 | High | A sheet the parser could not read was dropped, with only a collapsed note in the Excel tab that was lost on reload. | Red banner naming the sheets, a Why dialog, kept across reloads. More header spellings, typed dates and header-less sheets are read. | `excel.test.ts`, `core.test.ts` |
+| E2 | High | Saving a loan wrote Work, Native, Date, Mobile, Address and Notes to their usual columns even when the sheet used that column for something else, overwriting it. | A field goes to its header, else its usual column if free, else the next free column. | `excel.test.ts` ("an exact header beats a look-alike") |
+| E3 | Low | The 30-day chart rounded its axis to about twice the tallest bar, drew the average label over bars and showed quiet days as blank space. | Tighter steps, label at the right, dots on empty days, "None since <date>". | Screenshots, desktop and phone |

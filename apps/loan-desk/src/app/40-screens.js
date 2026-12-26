@@ -1,6 +1,6 @@
 /* ---------- screens ---------- */
 let TAB = 'home';
-const blankFilters = () => ({ day: today(), aq: '', aarea: '', asort: 'overdue', alim: 12, lq: '', lf: 'active', lsort: 'no', cd: today(), cq: '', carea: '' });
+const blankFilters = () => ({ day: today(), aq: '', aarea: '', asort: 'no', alim: 12, lq: '', lf: 'active', lsort: 'no', cd: today(), cq: '', carea: '' });
 const U = { ...blankFilters(), mode: S.settings.mode };
 /* Phones get list tiles instead of wide tables; the page re-renders when the width crosses this line. */
 const PHONE = window.matchMedia('(max-width: 820px)');
@@ -88,6 +88,10 @@ function banners() {
     const q = pendingEntries(S);
     h += `<div class="banner amb">${ic('sync')}<span><b>Offline queue.</b> Excel is disconnected, so new entries are saved on this device and queued${q ? `: <b>${q} pending sync</b>` : ''}. Nothing is lost.</span><span class="sp"><button class="s p" data-a="syncxl">${ic('sync')}Reconnect &amp; sync to Excel</button></span></div>`;
   }
+  if (MISSED.length) {
+    const ns = MISSED.map((m) => `#${m.sheet}`);
+    h += `<div class="banner crim">${ic('alert')}<span><b>${MISSED.length} Excel sheet${MISSED.length > 1 ? 's were' : ' was'} not imported:</b> ${esc(ns.slice(0, 12).join(', '))}${ns.length > 12 ? ` and ${ns.length - 12} more` : ''}. Fix ${MISSED.length > 1 ? 'them' : 'it'} in Excel, then import again.</span><span class="sp"><button class="s p" data-a="missed">Why</button><button class="s g" data-a="missedok">Dismiss</button></span></div>`;
+  }
   if (REVIEW) h += `<div class="banner amb">${ic('alert')}<span>Excel changed in a way that needs your decision. Saving to Excel is paused until you choose.</span><span class="sp"><button class="s p" data-a="review">Review changes</button></span></div>`;
   if (INTEG.errors) h += `<div class="banner crim">${ic('alert')}<span><b>Data check:</b> ${INTEG.errors} error${INTEG.errors > 1 ? 's' : ''}. ${esc(INTEG.issues.find((i) => i.level === 'error').msg)}</span><span class="sp"><button class="s" data-a="integ">Show all</button></span></div>`;
   else if (INTEG.warnings && !integSeen && (TAB === 'home' || TAB === 'excel'))
@@ -150,10 +154,11 @@ function home() {
 
 /* 30-day collections: single series, one hue, recessive grid, average line, hover tooltip. */
 let CH = [];
+/** Smallest round step (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10ⁿ paise) at least v, so 4 steps hug the tallest bar. */
 function niceStep(v) {
-  const e = 10 ** Math.floor(Math.log10(v));
-  const f = v / e;
-  return Math.max(1, Math.round((f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e));
+  const e = 10 ** Math.floor(Math.log10(Math.max(v, 1)));
+  const f = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => k * e >= v - 1e-9) || 10;
+  return Math.max(100, Math.round(f * e));
 }
 function chart() {
   const t = today();
@@ -165,7 +170,7 @@ function chart() {
   if (!total) return `<div class="empty"><b>No collections in the last 30 days</b>Every payment you record shows up here as a daily bar.</div>`;
   const cdays = data.filter((x) => !(S.settings.skipSun && weekday(x.d) === 0)).length || 30;
   const avg = Math.round(total / (cdays * 100)) * 100; // whole rupees
-  const step = niceStep(Math.max(...data.map((x) => x.amt)) / 4);
+  const step = niceStep(Math.max(...data.map((x) => x.amt), avg) / 4);
   const top = step * 4;
   const W = PHONE.matches ? 360 : 600, Hh = PHONE.matches ? 180 : 200, L = PHONE.matches ? 38 : 48, R = 6, T = 10, B = 22;
   const pw = W - L - R, ph = Hh - T - B, bw = pw / 30;
@@ -179,20 +184,31 @@ function chart() {
     .map((x, i) => {
       const x0 = L + i * bw + 1, w = bw - 2, h = (x.amt / top) * ph, base = T + ph;
       const r = Math.min(4, w / 2, h);
+      const off = S.settings.skipSun && weekday(x.d) === 0;
       const path = x.amt
-        ? `<path class="b" d="M${x0.toFixed(1)},${base} V${(base - h + r).toFixed(1)} Q${x0.toFixed(1)},${(base - h).toFixed(1)} ${(x0 + r).toFixed(1)},${(base - h).toFixed(1)} H${(x0 + w - r).toFixed(1)} Q${(x0 + w).toFixed(1)},${(base - h).toFixed(1)} ${(x0 + w).toFixed(1)},${(base - h + r).toFixed(1)} V${base} Z"/>`
-        : '';
-      return `<g data-i="${i}"><rect class="hit" x="${(L + i * bw).toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${ph}"><title>${fmtLong(x.d)}: ${money(x.amt)}, ${x.loans} loans</title></rect>${path}</g>`;
+        ? `<path class="b${i === 29 ? ' now' : ''}" d="M${x0.toFixed(1)},${base} V${(base - h + r).toFixed(1)} Q${x0.toFixed(1)},${(base - h).toFixed(1)} ${(x0 + r).toFixed(1)},${(base - h).toFixed(1)} H${(x0 + w - r).toFixed(1)} Q${(x0 + w).toFixed(1)},${(base - h).toFixed(1)} ${(x0 + w).toFixed(1)},${(base - h + r).toFixed(1)} V${base} Z"/>`
+        : `<rect class="${off ? 'zs' : 'z'}" x="${(x0 + w / 2 - 1.5).toFixed(1)}" y="${base - 2}" width="3" height="2" rx="1"/>`;
+      return `<g data-i="${i}"><rect class="hit" x="${(L + i * bw).toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${ph}"><title>${fmtLong(x.d)}: ${x.amt ? `${money(x.amt)}, ${x.loans} loan${x.loans === 1 ? '' : 's'}` : S.settings.skipSun && weekday(x.d) === 0 ? 'Sunday, no collection' : 'nothing collected'}</title></rect>${path}</g>`;
     })
     .join('');
   const ya = y(avg).toFixed(1);
+  // A quiet stretch at the end (3+ days with nothing recorded) is labelled, so it never reads as a broken chart.
+  let q = 30;
+  while (q > 0 && !data[q - 1].amt) q--;
+  const zone = (30 - q) * bw - 4;
+  const qd = q ? fmtShort(data[q - 1].d) : '';
+  const qtxt = 30 - q < 3 ? '' : [`Nothing recorded since ${qd}`, `None since ${qd}`, `Since ${qd}`].find((t) => t.length * 5.6 <= zone) || '';
+  const quiet = qtxt ? `<text class="qt" x="${(L + q * bw + ((30 - q) * bw) / 2).toFixed(1)}" y="${(T + ph - 9).toFixed(1)}" text-anchor="middle">${qtxt}</text>` : '';
   const lab = (PHONE.matches ? [0, 15, 29] : [0, 10, 20, 29]).map((i) => `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${Hh - 6}" text-anchor="${i === 0 ? 'start' : i === 29 ? 'end' : 'middle'}">${i === 29 ? 'Today' : fmtShort(data[i].d)}</text>`).join('');
-  return `<svg class="chart" id="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Daily collections for the last 30 days. Total ${money(total)}, average ${money(avg)} per collection day.">${g}${bars}<line class="avg" x1="${L}" x2="${W - R}" y1="${ya}" y2="${ya}"/><text class="avgt" x="${L + 4}" y="${(+ya - 5).toFixed(1)}">Avg ${formatINR(avg, { compact: true })}/day</text>${lab}</svg>
+  return `<svg class="chart" id="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Daily collections for the last 30 days. Total ${money(total)}, average ${money(avg)} per collection day.">${g}${bars}<line class="avg" x1="${L}" x2="${W - R}" y1="${ya}" y2="${ya}"/>${quiet}<text class="avgt" x="${W - R - 2}" y="${(+ya - 5).toFixed(1)}" text-anchor="end">Avg ${formatINR(avg, { compact: true })}</text>${lab}</svg>
   <div class="row small mut" style="margin-top:4px"><span>Total <b class="num" style="color:var(--ink)">${money(total)}</b></span><span>Average <b class="num" style="color:var(--ink)">${money(avg)}</b> per collection day</span></div>
   <details class="tv"><summary>Show as table</summary><div class="tw" style="max-height:240px;overflow:auto"><table><thead><tr><th>Date</th><th class="r">Collected</th><th class="r">Loans</th></tr></thead><tbody>${data.slice().reverse().map((x) => `<tr><td>${fmtLong(x.d)}</td><td class="r">${money(x.amt)}</td><td class="r">${x.loans}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 
+/** Loan number, smallest first: 2 before 10, and "A12" after the plain numbers. */
+const byNo = (a, b) => (parseFloat(a.l.no) || 0) - (parseFloat(b.l.no) || 0) || a.l.no.localeCompare(b.l.no, undefined, { numeric: true });
 const SORTS = {
+  no: byNo,
   overdue: (a, b) => b.c.missed - a.c.missed || b.c.out - a.c.out,
   balance: (a, b) => b.c.out - a.c.out,
   area: (a, b) => area(a.l).localeCompare(area(b.l)) || b.c.missed - a.c.missed,
@@ -241,8 +257,8 @@ function attention() {
         .join('')}</tbody></table></div>`;
   const more = list.length > shown.length ? `<button class="more" data-a="amore">Show all ${list.length}</button>` : '';
   return `<section class="card"><div class="card-h"><h2>Needs attention</h2><span class="pill">${all.length}</span><button class="s g sp" data-a="tab" data-t="remind">All reminders</button></div>
-  <p class="mut small chint">${S.settings.gap}+ collection days without a payment, most overdue first.</p>
-  ${all.length ? `<div class="tbar"><label class="search grow">${ic('search')}<input id="aq" type="search" placeholder="Search name, #loan or area" value="${esc(U.aq)}" aria-label="Search needs attention"></label>${areaDD('attention', all, U.aarea)}<select id="asort" aria-label="Sort">${opt('overdue', 'Most overdue')}${opt('balance', 'Highest balance')}${opt('area', 'Area')}${opt('last', 'Last paid')}</select></div>` : ''}
+  <p class="mut small chint">${S.settings.gap}+ collection days without a payment, ${({ no: 'by loan number', overdue: 'most overdue first', balance: 'highest balance first', area: 'by area', last: 'oldest payment first' })[U.asort] || 'by loan number'}.</p>
+  ${all.length ? `<div class="tbar"><label class="search grow">${ic('search')}<input id="aq" type="search" placeholder="Search name, #loan or area" value="${esc(U.aq)}" aria-label="Search needs attention"></label>${areaDD('attention', all, U.aarea)}<select id="asort" aria-label="Sort">${opt('no', 'Loan number')}${opt('overdue', 'Most overdue')}${opt('balance', 'Highest balance')}${opt('area', 'Area')}${opt('last', 'Last paid')}</select></div>` : ''}
   ${!all.length ? '<div class="empty"><b>Nobody is behind</b>Loans show up here after ' + S.settings.gap + ' collection days without a payment.</div>' : !list.length ? '<div class="empty">No matches.</div>' : rows + more}</section>`;
 }
 
@@ -272,7 +288,7 @@ function loans() {
   const multi = multiLoans(all);
   const F = { active: (x) => !x.c.closed, due: (x) => x.c.due, closed: (x) => x.c.closed, all: () => true };
   const I = all.filter(F[U.lf]).filter((x) => !q || [x.l.name, x.l.no, `#${x.l.no}`, x.l.work, x.l.native, x.l.phone, x.l.address, x.l.notes].join(' ').toLowerCase().includes(q));
-  const so = { no: (a, b) => (parseFloat(a.l.no) || 0) - (parseFloat(b.l.no) || 0) || a.l.no.localeCompare(b.l.no), bal: SORTS.balance, miss: SORTS.overdue, name: (a, b) => a.l.name.localeCompare(b.l.name), area: SORTS.area };
+  const so = { no: byNo, bal: SORTS.balance, miss: SORTS.overdue, name: (a, b) => a.l.name.localeCompare(b.l.name), area: SORTS.area };
   I.sort(so[U.lsort]);
   const opt = (v, t) => `<option value="${v}" ${U.lsort === v ? 'selected' : ''}>${t}</option>`;
   return `<div class="tbar" style="margin-bottom:10px"><label class="search grow">${ic('search')}<input id="q" type="search" placeholder="Search name, number, work, place, phone" value="${esc(U.lq)}" aria-label="Search loans"></label><select id="so" aria-label="Sort">${opt('no', 'Sort: loan no')}${opt('bal', 'Sort: balance')}${opt('miss', 'Sort: days missed')}${opt('name', 'Sort: name')}${opt('area', 'Sort: area')}</select><button class="p sp" data-a="newloan">Add loan</button></div>
@@ -286,7 +302,7 @@ function collectList() {
   const q = U.cq.trim().toLowerCase();
   const base = items().filter((x) => (!x.c.closed && x.l.start <= d) || paidOn(x.l, d) > 0);
   const I = base.filter((x) => inArea(x.l, U.carea) && matches(x.l, q));
-  I.sort((a, b) => (paidOn(a.l, d) > 0) - (paidOn(b.l, d) > 0) || area(a.l).localeCompare(area(b.l)) || (parseFloat(a.l.no) || 0) - (parseFloat(b.l.no) || 0));
+  I.sort(byNo);
   return { base, I };
 }
 function behind(c) {
@@ -334,7 +350,7 @@ function collectMenuHtml(l, kind) {
 
 /* --- Reminders --- */
 function remind() {
-  const rows = items().filter((x) => x.c.due).sort(SORTS.overdue);
+  const rows = items().filter((x) => x.c.due).sort(byNo);
   return `<p class="mut" style="margin-top:0">Active loans with ${S.settings.gap} or more collection days without a payment${S.settings.skipSun ? ' (Sundays skipped)' : ''}. WhatsApp opens with the message ready; you press send.</p>
   ${rows.length ? rows.map(({ l, c }) => {
     const sent = S.log.filter((g) => g.id === l.id).slice(-1)[0];

@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| Last updated | 2026-12-21 |
+| Last updated | 2026-12-26 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
-| Tests | **316 / 316 passing** (21 files); acceptance 124 / 124; Loan Desk e2e all green (phone, desktop, guards), 3 consecutive runs |
+| Tests | **321 / 321 passing** (21 files); acceptance 124 / 124; Loan Desk e2e all green (phone, desktop, guards), 3 consecutive runs |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
 | Build | `vite build` OK; main bundle ≈ 526 KB (162 KB gzipped) |
 
@@ -37,6 +37,8 @@
 > - [x] 2026-12-21 phone pass (AUDIT_REPORT.md §8.1): list tiles on every page, bottom-sheet dialogs and menus,
 >   PIN keypad that opens on the last digit; fixed D8 (payment lost when an Excel merge landed during a question),
 >   D9 (area search never filtered), D10 (phone keyboard closed the area picker)
+> - [x] 2026-12-26 import and order pass (AUDIT_REPORT.md §8.2, E1–E3): loan-number order by default, unread sheets
+>   named in a banner, more header and date spellings, saves never touch a foreign column, chart scale fixed
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
 >   sandbox, so unverified by the agent. Pages was never enabled until 2026-12-21; first green deploy
 >   is run 50738258617 (`2856295`). The workflow now deploys on every push that touches `apps/loan-desk`)
@@ -80,7 +82,7 @@ passbook, reverse. No native (Step 6) work yet.
   - manifest `allowBackup=false` plus `dataExtractionRules`
   - `network_security_config`, R8
   - `net.zetetic:sqlcipher-android:4.20.0`
-- [x] **Tests** (2026-12-21): `npm test` 316 in 21 files (loan-desk 80 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps (two green runs). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
+- [x] **Tests** (2026-12-26): `npm test` 321 in 21 files (loan-desk 85 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps (two green runs). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
 
 ## 2. Repository tree and key file map
 
@@ -322,6 +324,9 @@ Nothing in shipped code is stubbed or mocked. The items below are **missing** or
     under the PIN would make a forgotten PIN lose the data; decide with the developer before doing it.
 35. **Loan Desk zip check trusts the central directory.** A forged directory can understate unpacked sizes;
     the 20 MB file cap bounds it. A streaming inflate limit would need patching JSZip inside ExcelJS.
+36. **Loan Desk: loans 326–340 missing in the developer's app (reported 2026-12-26), cause not confirmed.** The
+    agent has no copy of that workbook. Either the app holds an older upload, or those sheets were unreadable;
+    the new banner tells which after the next import.
 30. **Loan Desk "expected today"** is Σ min(usual installment, balance at the start of the day) over active loans, 0 on Sunday when Sundays are skipped. It is an estimate from payment habit, not a contracted schedule (see #28).
 21. **`npm audit`: 1 high in `tar@7` (dev only, through `@capacitor/cli@8`, which requires `tar ^7`).** The advisories cover malicious archives; the CLI only unpacks its own bundled Android templates, and nothing from `tar` ships in the app. The fix needs `tar ≥ 8.0.2`, so either Capacitor 9 (a major upgrade against the stack pin) or an untested `overrides` entry. Decide in Step 6, when `cap add android` first runs. (`minimatch` low was fixed by `npm audit fix`.)
 
@@ -459,4 +464,6 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
     (commitSync mutating loans in place, or a version counter that refuses writes started before a merge)?
 39. **PIN length stored** (`sec.len`) so the keypad opens on the last digit. It tells an attacker the length;
     acceptable for a screen lock?
+40. **Header aliases and positional sheets** (`src/core/excel.js` `headKey`, `looksPositional`, `writeLoan`). Can any
+    layout still be misread as a loan, or have a user's own column overwritten on save?
 ---
