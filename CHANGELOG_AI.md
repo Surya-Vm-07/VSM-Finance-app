@@ -5,6 +5,19 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-26 (4) · Claude Code · Loan Desk: Sync now asks for permission, the app updates itself
+
+**Asked:** screenshot of "Failed to execute 'getFile'" after Sync now, still on the previous version.
+
+**Done** (E11–E12 in AUDIT_REPORT.md §8.2)
+- Sync now asks for file permission when it has lapsed; a refusal is explained in plain words.
+- The service worker no longer stores the old page as the new version; the app reloads itself on open or offers Update now.
+
+**Verified:** typecheck; `npm test` 328/328; acceptance 124/124; e2e with a cached-host update test that fails on the old
+service worker.
+
+---
+
 ## 2026-12-26 (3) · Claude Code · Loan Desk: unlink clears, one book at a time, permission by itself
 
 **Asked:** no trouble with reconnect and link; unlinking should clear all data, and a new sheet should then fill the app.

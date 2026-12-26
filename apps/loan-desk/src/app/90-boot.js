@@ -179,7 +179,8 @@ const A = {
   upload: () => $('#fx').click(),
   dlxl: downloadXl,
   sharexl: shareXl,
-  pullnow: () => pullXl(true),
+  pullnow: syncNow,
+  update: () => location.reload(),
   bkdir: chooseBackupDir,
   bkdirok: allowBackupDir,
   bkget: async (d) => {
@@ -422,15 +423,23 @@ async function boot() {
     }
   })();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker
-      .register('sw.js')
+    const sw = navigator.serviceWorker;
+    if (sw.controller) {
+      // This page came from the stored copy. When a newer version takes over: before anyone has touched the page,
+      // show it at once; after that, offer a button, so nothing being typed is lost.
+      let used = false;
+      for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, () => (used = true), { once: true, capture: true });
+      sw.addEventListener('controllerchange', () => {
+        if (!used && !busy) return location.reload();
+        NEWVER = true;
+        refresh();
+      });
+    }
+    sw.register('sw.js', { updateViaCache: 'none' })
       .then((reg) => {
-        reg.addEventListener('updatefound', () => {
-          const w = reg.installing;
-          if (!w) return;
-          w.addEventListener('statechange', () => {
-            if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready. Close and reopen the app to use it.');
-          });
+        // An app left open for days still hears about a new version.
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) reg.update().catch(() => {});
         });
       })
       .catch(() => {});

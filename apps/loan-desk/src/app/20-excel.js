@@ -60,11 +60,13 @@ function canWrite() {
 async function syncXl() {
   if (!FSA) return toast('This browser cannot write to a file. Use Download Excel or Share Excel to send the latest book.');
   if (!H) return connectXl();
-  await reconnectXl();
-  if (!perm.w) return toast('Excel is still read-only here. Allow editing when the browser asks, then try again.');
+  if (!(await reconnectXl())) return;
+  if (!perm.w) return toast('Excel is read-only here, so entries stay in the app. Press Reconnect and allow editing.');
   if (!REVIEW) await pushXl();
   render();
 }
+/** Sync now: ask for permission first if it has lapsed, instead of failing on the read. */
+const syncNow = () => (H && perm.r && (perm.w || !(S.xl && S.xl.write)) ? pullXl(true) : syncXl());
 
 async function chkPerm() {
   if (!H) return;
@@ -236,33 +238,45 @@ function askOnFirstClick() {
   const on = async (e) => {
     if (!$('#lock').hidden) return;
     document.removeEventListener('click', on, true);
-    if (!H || perm.w || (e.target.closest && e.target.closest('[data-a="syncxl"],[data-a="connect"],[data-a="reconnect"],[data-a="disc"]'))) return;
+    if (!H || perm.w || (e.target.closest && e.target.closest('[data-a="syncxl"],[data-a="connect"],[data-a="reconnect"],[data-a="pullnow"],[data-a="disc"]'))) return;
     try {
       await H.requestPermission({ mode: 'readwrite' });
     } catch {
       /* the banner still offers Reconnect */
     }
     await chkPerm();
+    if (perm.r) xlErr = '';
     render();
     if (perm.r) tick();
   };
   document.addEventListener('click', on, true);
 }
+const permErr = () =>
+  `The browser did not give access to “${S.xl ? S.xl.name : 'the file'}”. Press Reconnect and choose Allow. If no box appears, press Link a different file and pick the same file: that gives access too. Your entries are safe in the app.`;
+/** Ask for the file again and read it. Must run from a click. true = the file can be read. */
 async function reconnectXl() {
-  if (!H) return;
+  if (!H) return false;
   try {
     await H.requestPermission({ mode: 'readwrite' });
   } catch {
     try {
       await H.requestPermission({ mode: 'read' });
     } catch {
-      /* stays read-only */
+      /* stays closed */
     }
   }
   await chkPerm();
-  await pullXl(true);
+  if (perm.r) {
+    xlErr = '';
+    await pullXl(true);
+  } else {
+    xlErr = permErr();
+    toast(xlErr);
+  }
   render();
+  return perm.r;
 }
+
 /**
  * Bring a parsed workbook into the app. Safe changes apply at once. Anything that would
  * overwrite or drop data in the app waits for a person (REVIEW) and blocks saving to Excel.
@@ -372,7 +386,9 @@ function openReview() {
 const readErr = (e) =>
   e.name === 'NotFoundError'
     ? `“${S.xl ? S.xl.name : 'The file'}” is not where it was: it was moved, renamed or deleted. Press Link a different file in the Excel tab and pick it again. Your loans stay in the app.`
-    : `Could not read Excel (${e.message || e.name}). Will retry.`;
+    : e.name === 'NotAllowedError'
+      ? permErr()
+      : `Could not read Excel (${e.message || e.name}). Will retry.`;
 async function pullXl(force) {
   if (!H || busy) return;
   busy = true;

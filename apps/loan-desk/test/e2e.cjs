@@ -480,8 +480,11 @@ async function switching(browser) {
     let perm = sessionStorage.getItem('perm0') ? 'prompt' : 'granted';
     sessionStorage.setItem('perm0', '1');
     window.__asks = 0;
+    window.__deny = false;
     FileSystemHandle.prototype.queryPermission = async () => perm;
-    FileSystemHandle.prototype.requestPermission = async () => { window.__asks++; return (perm = 'granted'); };
+    FileSystemHandle.prototype.requestPermission = async () => { window.__asks++; return (perm = window.__deny ? 'denied' : 'granted'); };
+    const getFile = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = async function () { if (window.__strict && perm !== 'granted') throw new DOMException('not allowed', 'NotAllowedError'); return getFile.call(this); };
     window.showOpenFilePicker = async () => [await (await navigator.storage.getDirectory()).getFileHandle(window.__pick)];
     window.__book = async (name, from, to, who) => {
       const wb = new ExcelJS.Workbook();
@@ -578,6 +581,23 @@ async function switching(browser) {
     if (f.find((x) => x.no === '104').pay !== 70) throw new Error('payment not in the file');
   });
 
+  await step('Sync now asks for permission itself; a refusal is explained in plain words, then Reconnect works', async () => {
+    await p.reload();
+    await p.evaluate(() => { window.__strict = true; window.__deny = true; });
+    await p.locator('.banner', { hasText: 'needs your permission' }).waitFor();
+    // Go to the Excel tab without a click, so the first click is Sync now.
+    await p.locator('#nav button', { hasText: 'Excel' }).evaluate((b) => b.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await p.locator('.banner', { hasText: 'did not give access' }).or(p.locator('[data-a=pullnow]')).first().waitFor();
+    await p.locator('[data-a=pullnow]').click();
+    await toast(/did not give access to “newer\.xlsx”/);
+    if (await p.getByText('Failed to execute').count()) throw new Error('raw browser error shown');
+    await p.evaluate(() => { window.__deny = false; });
+    await p.locator('[data-a=pullnow]').click();
+    await p.locator('.chip.live').waitFor();
+    if (await p.getByText('did not give access').locator('visible=true').count() && await p.locator('.banner', { hasText: 'did not give access' }).count()) throw new Error('old error still shown');
+    await p.evaluate(() => { window.__strict = false; });
+  });
+
   await step('Unlink offers to save what is waiting, then clears the app; the file keeps everything', async () => {
     await p.locator('#nav button', { hasText: 'Excel' }).click();
     await p.locator('#s_write').uncheck();
@@ -605,6 +625,53 @@ async function switching(browser) {
     if (errors.length) throw new Error(errors.join(' | '));
   });
   await ctx.close();
+}
+
+/* A new version reaches the user on the next open, although the host lets browsers cache files (as GitHub Pages does). */
+async function updates(browser) {
+  const dist = path.join(__dirname, '..', 'dist');
+  let ver = 1;
+  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' };
+  const srv = require('node:http').createServer((q, r) => {
+    let f = new URL(q.url, 'http://x').pathname;
+    if (f.endsWith('/')) f += 'index.html';
+    let b;
+    try { b = fs.readFileSync(path.join(dist, path.normalize(f))); } catch { return r.writeHead(404).end(); }
+    if (f.endsWith('index.html')) b = Buffer.from(b.toString().replace(/<title>[^<]*/, `<title>v${ver}`));
+    if (f.endsWith('sw.js')) b = Buffer.from(b.toString().replace(/const CACHE = '([^']+)'/, `const CACHE = '$1-v${ver}'`));
+    r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream', 'cache-control': 'max-age=600' }).end(b);
+  });
+  await new Promise((res) => srv.listen(PORT + 1, res));
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const p = await ctx.newPage();
+  const { errors, step } = harness(p, '[update]');
+  const url = `http://localhost:${PORT + 1}/`;
+  const title = (v) => p.waitForFunction((x) => document.title === x, v, { timeout: 10000 });
+  await step('opening the app shows a new version by itself, not the old copy', async () => {
+    await p.goto(url);
+    await p.waitForFunction(() => navigator.serviceWorker.controller);
+    await p.reload();
+    await title('v1');
+    ver = 2;
+    await p.reload();
+    await title('v2');
+  });
+  await step('someone already working gets a button instead of a sudden reload', async () => {
+    await p.reload();
+    await p.waitForTimeout(300);
+    await p.mouse.click(700, 20);
+    ver = 3;
+    await p.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
+    await p.locator('#newver').waitFor();
+    if ((await p.title()) !== 'v2') throw new Error('reloaded under the user');
+    await p.getByRole('button', { name: 'Update now' }).click();
+    await title('v3');
+  });
+  await step('no console errors, CSP violations or native dialogs', async () => {
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+  await ctx.close();
+  srv.close();
 }
 
 /* Guards that need their own browser contexts: one open copy, no framing, storage beyond localStorage. */
@@ -675,6 +742,7 @@ async function main() {
     await phone(browser);
     await desktop(browser, path.join(tmp, 'book.xlsx'));
     await switching(browser);
+    await updates(browser);
     await guards(browser);
   } finally {
     await browser.close();

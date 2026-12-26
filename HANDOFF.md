@@ -37,7 +37,7 @@
 > - [x] 2026-12-21 phone pass (AUDIT_REPORT.md §8.1): list tiles on every page, bottom-sheet dialogs and menus,
 >   PIN keypad that opens on the last digit; fixed D8 (payment lost when an Excel merge landed during a question),
 >   D9 (area search never filtered), D10 (phone keyboard closed the area picker)
-> - [x] 2026-12-26 import and order pass (AUDIT_REPORT.md §8.2, E1–E10): loan-number order by default, unread sheets
+> - [x] 2026-12-26 import and order pass (AUDIT_REPORT.md §8.2, E1–E12): loan-number order by default, unread sheets
 >   named in a banner, more header and date spellings, saves never touch a foreign column, chart scale fixed
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
 >   sandbox, so unverified by the agent. Pages was never enabled until 2026-12-21; first green deploy

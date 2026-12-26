@@ -93,7 +93,10 @@ one go, through the steps above. Recording is locked only if the browser cannot 
 cleared book is kept on the device: **Bring back** or **Delete copy** in the Excel tab.
 
 **Permission.** Browsers drop a site's file permission when it closes, and only a click may ask for it again. The first
-click after opening the app asks by itself, once.
+click after opening the app asks by itself, once. **Sync now** asks too if it is needed.
+
+**Updates.** The app checks for a new version each time it is opened and shows it at once; if you are already using the
+page it offers **Update now** instead.
 
 Sheets, styles and formulas are kept: the payment total stays where the book has it (`C106`,
 `SUM(C5:C104)`) and `D5` keeps `SUM(E2-C106)`. The total row only moves down when a loan has more

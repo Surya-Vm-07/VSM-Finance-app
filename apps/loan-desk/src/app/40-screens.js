@@ -77,8 +77,10 @@ function xlChip() {
   if (xlOffline()) return `<button class="chip warn queue" data-a="syncxl" title="Reconnect and write the queued entries to Excel" aria-label="Excel disconnected${q ? `, ${q} pending sync` : ''}"><i></i>${lab(`Excel disconnected${q ? ` · ${q} pending sync` : ''}`, q ? `${q} pending` : 'Offline')}</button>`;
   return `<button class="chip ${xlErr ? 'warn' : 'live'}" data-a="tab" data-t="excel" aria-label="${esc(S.xl.name)}${q ? `, ${q} to save` : ', synced'}"><i></i>${lab(`${esc(S.xl.name)}${q ? ` · ${q} to save` : ' · synced'}`, q ? `${q} to save` : 'Synced')}</button>`;
 }
+/** A newer version is stored and waits for a reload. */
+let NEWVER = false;
 function banners() {
-  let h = '';
+  let h = NEWVER ? `<div class="banner acc" id="newver">${ic('sync')}<span><b>A new version is ready.</b> Your loans stay as they are.</span><span class="sp"><button class="s p" data-a="update">Update now</button></span></div>` : '';
   const w = canWrite();
   if (!w.ok) h += `<div class="banner crim">${ic('lock')}<span><b>Recording is locked.</b> ${esc(w.why)}</span>${S.xl && FSA ? '<span class="sp"><button class="s p" data-a="syncxl">Reconnect Excel</button></span>' : ''}</div>`;
   else if (!storeOk) h += `<div class="banner crim">${ic('alert')}<span>Browser storage is blocked in this mode. Entries are written straight to the linked Excel file only.</span></div>`;
