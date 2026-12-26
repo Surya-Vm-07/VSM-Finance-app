@@ -5,6 +5,23 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-26 (2) · Claude Code · Loan Desk: fitted to the developer's real workbook
+
+**Asked:** loans after 326 still missing; the developer sent the workbook and asked to fit the app to it.
+
+**Found:** the app (previous version included) reads all 240 sheets, 101–340. It was holding an older copy of the file.
+
+**Done** (E4–E8 in AUDIT_REPORT.md §8.2)
+- Saves no longer erase notes or unreadable payment rows. Mistyped payment dates are put right when one date fits,
+  and listed. Loans only in Excel no longer wait for a decision about another loan. The Loans page names the copy read.
+- Header-less mobile in G2; area suggestions one slip apart, digits kept apart; average label outside the plot.
+- Sheet reading about 9 times faster (no empty cells created while reading).
+
+**Verified:** typecheck; `npm test` 327/327; acceptance 124/124; e2e; the real workbook replayed locally from an old
+226-loan copy: 240 loans, no review needed, every balance equal to Excel's own. No borrower data committed.
+
+---
+
 ## 2026-12-26 · Claude Code · Loan Desk: loan-number order, unread sheets, chart
 
 **Asked:** loans in ascending number order by default; the workbook has 340 loans but nothing shows after 325; fix the graph.

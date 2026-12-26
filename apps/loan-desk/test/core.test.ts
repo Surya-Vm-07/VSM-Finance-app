@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { formatINR, toPaise, toRupeeText, sumPaise } from '../src/core/money.js';
-import { addDays, collectionDays, daysBetween, isISODate, toISODate, weekday } from '../src/core/dates.js';
+import { addDays, collectionDays, daysBetween, isISODate, repairDate, toISODate, weekday } from '../src/core/dates.js';
 import { addPayment, calc, checkPayment, dayStats, multiLoans, series, severity, usualAmount, voidPayment } from '../src/core/model.js';
-import { isDirty, mergeLoan, planSync } from '../src/core/merge.js';
+import { addNewLoans, applyDateFixes, isDirty, mergeLoan, planSync } from '../src/core/merge.js';
 import { reconcile } from '../src/core/integrity.js';
 import { cleanState } from '../src/core/state.js';
 
@@ -52,6 +52,17 @@ describe('dates: UTC day arithmetic', () => {
     expect(toISODate(new Date(Date.UTC(2026, 11, 5)))).toBe('2026-12-05');
     expect(toISODate(46000)).toBe('2025-12-09');
     expect(toISODate('31/02/2026')).toBe('');
+    // Repairs keep the day typed and must fit between the neighbours; any doubt gives ''.
+    const T = '2026-12-26';
+    expect(repairDate('31/11/2026', '2026-10-30', '2026-11-02', T)).toBe('2026-10-31');
+    expect(repairDate('0612/2026', '2026-12-04', '2026-12-07', T)).toBe('2026-12-06');
+    expect(repairDate('5026-12-09', '2026-12-08', '', T)).toBe('2026-12-09');
+    expect(repairDate('05/01/2062', '2026-12-31', '2027-01-08', '2027-02-01')).toBe('2027-01-05');
+    expect(repairDate('20/13/2026', '2026-12-12', '2026-12-15', T)).toBe(''); // the 20th does not fit
+    expect(repairDate('15/13/2026', '2026-10-10', '2026-12-20', T)).toBe(''); // October or December?
+    expect(repairDate('28/12/2027', '2026-12-20', '', T)).toBe(''); // would still be in the future
+    expect(repairDate('next week', '2026-12-12', '2026-12-15', T)).toBe('');
+    expect(repairDate('14/13/2026', '', '', T)).toBe('');
     // Typed forms seen in real books: two-digit years, month names, a serial stored as text.
     expect(toISODate('24/12/26')).toBe('2026-12-24');
     expect(toISODate('24.12.26')).toBe('2026-12-24');
@@ -167,6 +178,31 @@ describe('merge with Excel', () => {
     expect(keep.loans).toHaveLength(1);
     expect(isDirty(keep.loans[0], keep.base.V11)).toBe(true); // will be written back
     expect(planSync(st, [], 'excel', 1).loans).toHaveLength(0);
+  });
+  it('a corrected date moves the payment the app already has, so nothing looks removed', () => {
+    const L = loan('14', 100000, '2026-12-01', [pay('2026-12-07', 1000), pay('2027-12-08', 500)]);
+    const st = { loans: [L], base: { V14: base(L, [['2026-12-07', 1000], ['2027-12-08', 500]]) }, del: [] };
+    const N = base(L, [['2026-12-07', 1000], ['2026-12-08', 500]]);
+    expect(planSync(st, [N], 'excel', 1).review).toBe(true); // what used to happen
+    const r = applyDateFixes(st, [{ id: 'V14', from: '2027-12-08', d: '2026-12-08', a: 500 }]);
+    const p = planSync({ ...st, ...r }, [N], 'excel', 1);
+    expect([p.review, p.report.newPays, p.loans[0].pays.length]).toEqual([false, 0, 2]);
+    expect(L.pays[1].d).toBe('2027-12-08'); // input untouched
+  });
+  it('a loan that is only in Excel does not wait for a decision about another loan', () => {
+    const A = loan('11', 100000, '2026-12-01', [pay('2026-12-02', 1000)]);
+    const st = { loans: [A], base: { V11: base(A, [['2026-12-02', 1000]]) }, del: ['V13'] };
+    const inc = [base(A, []), base(loan('12', 100000, '2026-12-01', []), []), base(loan('13', 100000, '2026-12-01', []), [])];
+    const plan = planSync(st, inc, 'excel', 1);
+    expect(plan.review).toBe(true);
+    expect(plan.report.deletedHere).toEqual(['13']);
+    const r = addNewLoans(st, plan);
+    expect(r.loans.map((l: any) => l.no)).toEqual(['11', '12']);
+    expect(r.loans[0]).toBe(A); // the loan in question is untouched
+    expect(isDirty(r.loans[1], r.base.V12)).toBe(false);
+    // Deciding later still sees the same question, and does not add the loan twice.
+    const again = planSync({ ...st, ...r }, inc, 'app', 2);
+    expect([again.review, again.report.addedLoans, again.loans.length]).toEqual([true, [], 2]);
   });
   it('first link with no base takes the union and asks nothing', () => {
     const L = loan('12', 100000, '2026-12-01', [pay('2026-12-02', 1000)]);

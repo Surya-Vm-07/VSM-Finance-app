@@ -69,6 +69,16 @@ export function areaCounts(names, aliases) {
     .sort((a, b) => (a.name && b.name ? a.name.localeCompare(b.name) : a.name ? -1 : 1));
 }
 
+/** Do two words differ by one letter added, dropped or changed, or two neighbours swapped? */
+export function oneSlip(a, b) {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const [x, y] = [a.slice(i), b.slice(i)];
+  if (x.length === y.length) return x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+  return x.length > y.length ? x.slice(1) === y : x === y.slice(1);
+}
+
 /**
  * Likely duplicate spellings (after aliases): groups of two or more areas with one loose key.
  * Each group suggests the most used spelling as the name to keep.
@@ -77,9 +87,21 @@ export function areaVariants(names, aliases) {
   const g = new Map();
   for (const a of areaCounts(names, aliases)) {
     if (!a.name) continue;
-    const k = looseKey(a.name);
-    if (!k) continue;
+    if (!looseKey(a.name)) continue;
+    const k = looseKey(a.name) + a.name.replace(/\D/g, ''); // "Street 1" and "Street 2" stay apart
     g.set(k, [...(g.get(k) || []), a]);
+  }
+  // One slip apart ("Ramapuram"/"Rampuram") joins the bigger group. Only suggested, never merged
+  // without a tap. Names with digits are left alone: "Street 1" and "Street 2" are different places.
+  const size = (k) => g.get(k).reduce((t, x) => t + x.count, 0);
+  const keys = [...g.keys()].sort((a, b) => size(b) - size(a) || a.localeCompare(b));
+  for (let i = keys.length - 1; i > 0; i--) {
+    const k = keys[i];
+    if (k.length < 6 || g.get(k).some((x) => /\d/.test(x.name))) continue;
+    const to = keys.slice(0, i).find((o) => o.length >= 6 && !g.get(o).some((x) => /\d/.test(x.name)) && oneSlip(k, o));
+    if (!to) continue;
+    g.set(to, [...g.get(to), ...g.get(k)]);
+    g.delete(k);
   }
   return [...g.values()]
     .filter((v) => v.length > 1)

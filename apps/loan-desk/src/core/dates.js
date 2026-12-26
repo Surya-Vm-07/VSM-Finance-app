@@ -123,6 +123,29 @@ export function toISODate(v) {
   return isISODate(iso) ? iso : '';
 }
 
+/**
+ * A mistyped payment date → the one date it can sensibly be, or '' when there is doubt.
+ * raw: the text as typed, or an ISO date that lies in the future. after/before: the good dates of the rows
+ * around it ('' if none). The day typed is always kept; only a month or year that cannot be right changes,
+ * and the result must fit between the neighbours and not be in the future.
+ */
+export function repairDate(raw, after, before, today) {
+  if (!after) return '';
+  const s = String(raw).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  // 14/13/2026, 0612/2026, 06/122026, 08/12/5026
+  const p = m ? [m[3], m[2]] : (/^(\d{1,2})\s*[-/.,]+\s*(\d{1,2})\s*[-/.,]+\s*\d{2,4}$/.exec(s) || /^(\d{2})(\d{2})[-/.]?\d{4}$/.exec(s) || /^(\d{1,2})[-/.](\d{2})\d{4}$/.exec(s) || []).slice(1);
+  if (p.length !== 2) return '';
+  const end = before || (addDays(after, 45) < today ? addDays(after, 45) : today);
+  const near = [after, end].map((x) => x.slice(0, 7));
+  const fits = (list) => [...new Set(list)].filter((d) => isISODate(d) && d >= after && d <= end);
+  // First the month as typed with a neighbour's year, then the day as typed in a neighbour's month.
+  const byYear = fits(near.map((x) => `${x.slice(0, 4)}-${pad(p[1])}-${pad(p[0])}`));
+  if (byYear.length) return byYear.length === 1 ? byYear[0] : '';
+  const byMonth = fits(near.map((x) => `${x}-${pad(p[0])}`));
+  return byMonth.length === 1 ? byMonth[0] : '';
+}
+
 /** IST wall-clock stamp for the audit log: "2026-12-11 14:05:09". */
 export function stamp(t = Date.now()) {
   const c = istClock(t);

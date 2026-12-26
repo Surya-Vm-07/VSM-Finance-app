@@ -11,7 +11,7 @@
  * Writes touch only the cells above; other sheets, styles and formulas are kept.
  */
 import { toPaise, toRupeeNumber } from './money.js';
-import { isDate, toISODate } from './dates.js';
+import { isDate, isISODate, istISO, repairDate, toISODate } from './dates.js';
 import { cleanLine, cleanPhone, cleanText, livePairs } from './model.js';
 
 export const MAX_SHEETS = 3000;
@@ -108,6 +108,13 @@ export function cellValue(c) {
   return v === undefined ? null : v;
 }
 
+/** A cell's value without creating the cell (ExcelJS's getCell adds empty ones, which slows big books). */
+const peek = (ws, r, c) => {
+  const row = ws.findRow(r);
+  const v = cellValue(row && row.findCell(c));
+  return v === '' ? null : v;
+};
+
 /*
  * Header names as people actually type them: "No.", "S.No", "Loan No", "Customer Name", "Amount (₹)",
  * "Loan Date", "Phone No", "Area". Each is folded (case, dots, brackets, ₹) and mapped to one field.
@@ -145,6 +152,8 @@ const headers = (ws) => {
     else alias.push([k, c]);
   }
   for (const [k, c] of alias) if (!h[k]) h[k] = c;
+  // A 10-digit Indian mobile typed in G2 with no heading above it is the phone number.
+  if (!h.mobile && peek(ws, 1, 7) === null && /^[6-9]\d{9}$/.test(String(peek(ws, 2, 7) ?? '').replace(/\s/g, ''))) h.mobile = 7;
   return h;
 };
 /** The standard columns, used when a hand-made sheet has no headers at all. */
@@ -177,7 +186,9 @@ const looksLikeLoan = (ws) => {
 export function totalCell(ws) {
   const last = Math.min(Math.max(ws.rowCount, 106), MAX_ROWS);
   for (let r = 5; r <= last; r++) {
-    const v = ws.getCell(r, 3).value;
+    const row = ws.findRow(r);
+    const cell = row && row.findCell(3);
+    const v = cell ? cell.value : null;
     const m = v && typeof v === 'object' ? TOTAL.exec(v.formula || '') : null;
     if (m && Number(m[1]) < r) return { row: r, end: Number(m[1]) };
   }
@@ -196,16 +207,61 @@ function cellPaise(v) {
 }
 
 /**
- * Workbook → {loans, skipped, warnings}. Every payment row up to the total row is read,
+ * One payment row → what it is:
+ *   null     empty, or a zero with no date
+ *   note     not a payment ("84 Days | Done", or a date with 0): kept in the file, never a payment
+ *   pay      d and a are readable
+ *   bad      it looks like money but the date or the amount cannot be read
+ */
+function payRow(ws, r) {
+  const rawD = peek(ws, r, 2);
+  const rawA = peek(ws, r, 3);
+  if (rawD === null && rawA === null) return null;
+  const a = cellPaise(rawA);
+  const d = toISODate(rawD);
+  const o = { r, rawD, rawA, d, a: a.p, rounded: a.rounded };
+  if (d && a.p > 0) return { ...o, kind: 'pay' };
+  if (a.p === 0) return rawD === null ? null : { ...o, kind: 'note' };
+  if (a.p === null && (rawA === null ? typeof rawD === 'string' && !d : typeof rawA === 'string' && !/\d/.test(rawA))) return { ...o, kind: 'note' };
+  return { ...o, kind: 'bad' };
+}
+/**
+ * The payment rows of a sheet, with mistyped dates put right where the rows around them leave no doubt:
+ * "14/13/2026" between 12 and 15 December is 14 December; "08/12/2027" after 7 December 2026 is 2026.
+ * A corrected row carries fix = the date as typed. When in doubt the row stays 'bad' and is reported.
+ */
+function payRows(ws, t, start, today) {
+  const end = Math.min(Math.max(ws.rowCount, t ? t.row : 0), MAX_ROWS);
+  const rows = [];
+  for (let r = 5; r <= end; r++) {
+    if (t && r === t.row) continue;
+    const x = payRow(ws, r);
+    if (x) rows.push(x);
+  }
+  const sane = (x) => x.kind === 'pay' && x.d <= today;
+  rows.forEach((x, i) => {
+    if (sane(x) || !(x.a > 0) || x.rawD === null) return;
+    const prev = rows.slice(0, i).reverse().find(sane);
+    const next = rows.slice(i + 1).find(sane);
+    const d = repairDate(isDate(x.rawD) ? x.d : x.rawD, prev ? prev.d : start, next ? next.d : '', today);
+    if (d) Object.assign(x, { fix: isDate(x.rawD) ? x.d : String(x.rawD).trim(), from: x.d, d, kind: 'pay' });
+  });
+  return rows;
+}
+
+/**
+ * Workbook → {loans, skipped, warnings, missed, fixes, lost}. Every payment row up to the total row is read,
  * and rows below it too (with a warning, since Excel's total leaves them out).
  * A row that has a date or an amount but not both readable is reported, never dropped quietly.
  */
-export function parseWorkbook(wb) {
+export function parseWorkbook(wb, today = istISO()) {
   if (wb.worksheets.length > MAX_SHEETS) throw new Error(`more than ${MAX_SHEETS} sheets`);
   const loans = [];
   const skipped = [];
   const warnings = [];
   const missed = []; // loan-looking sheets that were not imported: {sheet, why}
+  const fixes = []; // mistyped dates put right: {id, no, row, was, from, d, a}
+  const lost = []; // payment rows that could not be read, so are not counted: {no, row, d, a}
   const skip = (ws, why) => {
     skipped.push(`${ws.name}: ${why}`);
     if (looksLikeLoan(ws)) missed.push({ sheet: ws.name, why });
@@ -237,21 +293,22 @@ export function parseWorkbook(wb) {
       pays: [],
     };
     const t = totalCell(ws);
-    const end = Math.min(Math.max(ws.rowCount, t ? t.row : 0), MAX_ROWS);
-    for (let r = 5; r <= end; r++) {
-      if (t && r === t.row) continue;
-      const rawD = cellValue(ws.getCell(r, 2));
-      const rawA = cellValue(ws.getCell(r, 3));
-      if ((rawD === null || rawD === '') && (rawA === null || rawA === '')) continue;
-      const d = toISODate(rawD);
-      const a = cellPaise(rawA);
-      if (!d || !a.p || a.p <= 0) {
-        if (r < 5 + 1e4) warnings.push(`${ws.name} row ${r}: could not read the payment (date "${T(rawD)}", amount "${T(rawA)}"). It was not imported.`);
+    const rowFixes = [];
+    for (const x of payRows(ws, t, l.start, today)) {
+      const at = `${ws.name} row ${x.r}`;
+      if (x.kind === 'note') continue;
+      if (x.kind === 'bad') {
+        lost.push({ no: l.no, row: x.r, d: T(x.rawD).slice(0, 30), a: T(x.rawA).slice(0, 30) });
+        warnings.push(`${at}: could not read the payment (date "${T(x.rawD)}", amount "${T(x.rawA)}"). It was not imported.`);
         continue;
       }
-      if (a.rounded) warnings.push(`${ws.name} row ${r}: amount ${rawA} rounded to the paisa.`);
-      if (t && r > t.end) warnings.push(`${ws.name} row ${r}: payment is outside Excel's total (C5:C${t.end}), so Excel's balance leaves it out. Saving from the app fixes the layout.`);
-      l.pays.push([d, a.p]);
+      if (x.fix) {
+        rowFixes.push({ id: l.id, no: l.no, row: x.r, was: isISODate(x.fix) ? x.fix.split('-').reverse().join('/') : x.fix.slice(0, 30), from: x.from, d: x.d, a: x.a });
+        warnings.push(`${at}: date "${rowFixes[rowFixes.length - 1].was}" read as ${x.d.split('-').reverse().join('/')}, from the rows around it.`);
+      }
+      if (x.rounded) warnings.push(`${at}: amount ${x.rawA} rounded to the paisa.`);
+      if (t && x.r > t.end) warnings.push(`${at}: payment is outside Excel's total (C5:C${t.end}), so Excel's balance leaves it out. Saving from the app fixes the layout.`);
+      l.pays.push([x.d, x.a]);
     }
     l.pays.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
     if (!l.start && l.pays.length) l.start = l.pays[0][0];
@@ -268,9 +325,10 @@ export function parseWorkbook(wb) {
       skip(ws, `missing name, amount or date (${why.join('; ')})`);
       return;
     }
+    fixes.push(...rowFixes);
     loans.push(l);
   });
-  return { loans, skipped, warnings, missed };
+  return { loans, skipped, warnings, missed, fixes, lost };
 }
 
 const clone = (o) => JSON.parse(JSON.stringify(o ?? {}));
@@ -351,6 +409,10 @@ export function writeLoan(wb, l) {
     dc.value = utc(l.start);
     if (dc.numFmt !== 'dd/mm/yyyy') restyle(dc, { numFmt: 'dd/mm/yyyy' });
   }
+  if (hc.mobile === 7 && peek(ws, 1, 7) === null) {
+    ws.getCell(1, 7).value = 'Mobile';
+    ws.getCell(1, 7).style = clone(ws.getCell(1, 6).style);
+  }
   set(col('mobile', 7, 'Mobile'), l.phone ? (/^\d{8,15}$/.test(l.phone) ? Number(l.phone) : formulaSafe(l.phone)) : null);
   set(col('address', 8, 'Address'), xlText(l.address));
   set(col('notes', 9, 'Notes'), xlText(l.notes));
@@ -383,6 +445,11 @@ export function writeLoan(wb, l) {
     }
     t = { row, end: row - 1 };
   }
+  // Rows that are not payments (notes such as "84 Days | Done", or money the app could not read) are the
+  // user's own text: they are lifted out here and put back below the payments, never erased.
+  const kept = payRows(ws, t, l.start, istISO())
+    .filter((x) => x.kind !== 'pay')
+    .map((x) => ({ r: x.r, b: ws.getCell(x.r, 2).value, c: ws.getCell(x.r, 3).value }));
   // Payments go in rows 5.. inside the total's range; everything else in B:C below row 4 is cleared.
   const last = Math.min(Math.max(ws.rowCount, t.row), MAX_ROWS);
   for (let r = 5; r <= last; r++) {
@@ -404,6 +471,14 @@ export function writeLoan(wb, l) {
       b.value = null;
       c.value = null;
     }
+  }
+  let at = 5 + n;
+  for (const k of kept) {
+    let r = Math.max(at, k.r);
+    if (r === t.row) r++;
+    ws.getCell(r, 2).value = k.b;
+    ws.getCell(r, 3).value = k.c;
+    at = r + 1;
   }
   // Refresh the cached results so the file reads right even before Excel recalculates.
   let paid = 0;

@@ -74,6 +74,10 @@ describe('area names', () => {
     expect(areaName('Thiruvarur', al)).toBe('Tiruvarur');
     expect(areaVariants(names, al).map((g: any) => g.keep)).toEqual(['Kumbakkonam']);
   });
+  it('suggests names one slip apart, but never numbered places or short names', () => {
+    const v = areaVariants(['Rampuram', 'Rampuram', 'Ramapuram', 'Street 1 North', 'Street 2 North', 'Kadai', 'Kudai'], {});
+    expect(v).toEqual([{ keep: 'Rampuram', names: ['Rampuram', 'Ramapuram'], count: 3 }]);
+  });
   it('alias map rejects prototype keys, junk and self-aliases', () => {
     const al = cleanAliases(JSON.parse('{"__proto__":"x","constructor":"y","a":"","sholai":"Sholai","b":"B2"}'));
     expect(Object.keys(al)).toEqual(['b']);

@@ -4,6 +4,23 @@ let integSeen = false;
 let parseNotes = [];
 /** Loan-looking sheets the last Excel read could not import: [{sheet, why}]. Kept across reloads. */
 let MISSED = [];
+/** What the last Excel read saw: {name, saved, at, loans, lo, hi, gone}. Shown under the Loans list. */
+let READ = null;
+/** Mistyped payment dates the last read put right, and payment rows it could not count. */
+let FIXES = [];
+let LOST = [];
+/** Items the user has dismissed; they stay in the notes on the Excel tab but do not come back as a banner. */
+let SEEN = new Set();
+const seenKey = { missed: (m) => `m|${m.sheet}|${m.why}`, fix: (f) => `f|${f.no}|${f.was}|${f.d}|${f.a}`, lost: (x) => `l|${x.no}|${x.d}|${x.a}` };
+const unseen = (kind, list) => list.filter((x) => !SEEN.has(seenKey[kind](x)));
+const keepRead = () => idbSet('missed', { MISSED, parseNotes, READ, FIXES, LOST, SEEN: [...SEEN].slice(-2000) }).catch(() => {});
+const minuteStamp = (t) => `${fmtDMY(stamp(t).slice(0, 10))} ${stamp(t).slice(11, 16)}`;
+/** One line that answers "why is my loan not here?": which copy of the file, and where it ends. */
+function readLine() {
+  if (!READ) return '';
+  const gone = READ.gone.length ? ` ${READ.gone.length} more ${READ.gone.length > 1 ? 'were' : 'was'} deleted in the app: ${READ.gone.slice(0, 12).map((n) => `#${esc(n)}`).join(', ')}.` : '';
+  return `Last read <b>${esc(READ.name)}</b>${READ.saved ? `, saved ${minuteStamp(READ.saved)}` : ''}: ${READ.loans} loan sheets, <b>#${esc(READ.lo)} to #${esc(READ.hi)}</b>${MISSED.length ? `, ${MISSED.length} not imported` : ''}.${gone}`;
+}
 function runIntegrity() {
   INTEG = reconcile(S.loans, today());
   return INTEG;
@@ -109,10 +126,33 @@ async function disconnectXl() {
  */
 function ingest(parsed, buf, meta, source, name) {
   parseNotes = [...parsed.skipped, ...parsed.warnings];
-  MISSED = parsed.missed || [];
-  idbSet('missed', { MISSED, parseNotes }).catch(() => {});
+  MISSED = parsed.missed;
+  FIXES = parsed.fixes;
+  LOST = parsed.lost;
+  Object.assign(S, applyDateFixes(S, FIXES));
   const plan = planSync(S, parsed.loans, 'excel', Date.now());
+  const inFile = sortLoans(parsed.loans);
+  READ = {
+    name: name || (S.xl && S.xl.name) || 'workbook',
+    saved: (meta && meta.mtime) || 0,
+    at: Date.now(),
+    loans: inFile.length,
+    lo: inFile[0].no,
+    hi: inFile[inFile.length - 1].no,
+    gone: plan.report.deletedHere,
+  };
+  keepRead();
   if (plan.review) {
+    const fresh = plan.report.addedLoans.length;
+    if (fresh) {
+      const r = addNewLoans(S, plan);
+      S.loans = sortLoans(r.loans);
+      S.base = r.base;
+      audit('SYNC_IN', { note: `${READ.name}: ${fresh} new; other changes wait for a decision` });
+      ITEMS = null;
+      save();
+      runIntegrity();
+    }
     REVIEW = { parsed, buf, meta, source, name, report: plan.report };
     refresh();
     if (source === 'auto') toast('Excel changed in a way that needs your decision. Saving to Excel is paused.');
@@ -128,7 +168,7 @@ function commitSync(plan, ctx, policy) {
   S.loans = sortLoans(plan.loans);
   S.base = plan.base;
   S.del = plan.del;
-  if (ctx.meta && S.xl) Object.assign(S.xl, ctx.meta, { at: new Date().toISOString() });
+  if (ctx.meta && ctx.source !== 'upload' && S.xl) Object.assign(S.xl, ctx.meta, { at: new Date().toISOString() });
   if (policy === 'excel') {
     for (const x of r.removedPays) audit('VOID', { l: prev.get(x.id), amt: x.a, d: x.d, ref: x.pay, note: 'Removed in Excel' });
     for (const x of r.removedSheets) {
@@ -152,9 +192,9 @@ function commitSync(plan, ctx, policy) {
   runIntegrity();
   refresh();
   const msg = ctx.source === 'upload'
-    ? `Imported ${plan.loans.length} loans: ${r.addedLoans.length} new, ${r.changedLoans.length} updated.`
+    ? `Imported ${plan.loans.length} loans: ${r.addedLoans.length} new, ${r.changedLoans.length} updated. The file ends at #${READ ? READ.hi : '?'}.`
     : changed || ctx.source === 'link'
-      ? `Excel: ${r.changedLoans.length} changed, ${r.addedLoans.length} new, ${r.newPays} new payments.`
+      ? `Excel: ${r.changedLoans.length} changed, ${r.addedLoans.length} new, ${r.newPays} new payments. The file ends at #${READ ? READ.hi : '?'}.`
       : '';
   if (msg) toast(msg + (parseNotes.length ? ` ${parseNotes.length} note${parseNotes.length > 1 ? 's' : ''} in the Excel tab.` : ''));
 }
@@ -166,7 +206,7 @@ function openReview() {
   const r = REVIEW.report;
   const sec = (title, rows) => (rows.length ? `<h3 style="margin:14px 0 6px">${title}</h3><div class="tw"><table><tbody>${rows.join('')}</tbody></table></div>` : '');
   const body =
-    `<p style="margin:0">The Excel file and the app disagree. Nothing has been changed yet. Choose which version wins for the items below. Everything else from Excel has been checked and merges safely.</p>` +
+    `<p style="margin:0">The Excel file and the app disagree. New loans from Excel are already in. Nothing else has been changed yet: choose which version wins for the items below, and the rest of Excel's changes come in with it.</p>` +
     sec('Changed in both places', r.conflicts.map((c) => `<tr><td>#${esc(c.no)} ${esc(c.name)}</td><td>${FIELD_LABEL[c.f]}</td><td>App: <b>${esc(fieldText(c.f, c.app))}</b></td><td>Excel: <b>${esc(fieldText(c.f, c.excel))}</b></td></tr>`)) +
     sec('Payments removed in Excel', r.removedPays.map((x) => `<tr><td>#${esc(x.no)} ${esc(x.name)}</td><td>${fmtDMY(x.d)}</td><td class="r">${money(x.a)}</td></tr>`)) +
     sec('Sheets deleted in Excel', r.removedSheets.map((x) => `<tr><td>#${esc(x.no)} ${esc(x.name)}</td><td>${x.live} payments in the app</td></tr>`)) +
@@ -344,7 +384,7 @@ async function uploadXl(file) {
     return toast(`Could not read that workbook${e && /sheets/.test(e.message) ? ` (${e.message})` : ''}. Nothing was changed.`);
   }
   if (!parsed.loans.length) return toast('No loan sheets found. Each sheet needs No, Name, Work, Native, Amount, Date in row 1. Nothing was changed.');
-  ingest(parsed, buf, null, 'upload', file.name);
+  ingest(parsed, buf, { mtime: file.lastModified, size: file.size, hash: '' }, 'upload', file.name);
 }
 
 /** Integrity gate for exports: errors need an explicit "export anyway". */

@@ -88,10 +88,13 @@ function banners() {
     const q = pendingEntries(S);
     h += `<div class="banner amb">${ic('sync')}<span><b>Offline queue.</b> Excel is disconnected, so new entries are saved on this device and queued${q ? `: <b>${q} pending sync</b>` : ''}. Nothing is lost.</span><span class="sp"><button class="s p" data-a="syncxl">${ic('sync')}Reconnect &amp; sync to Excel</button></span></div>`;
   }
-  if (MISSED.length) {
-    const ns = MISSED.map((m) => `#${m.sheet}`);
-    h += `<div class="banner crim">${ic('alert')}<span><b>${MISSED.length} Excel sheet${MISSED.length > 1 ? 's were' : ' was'} not imported:</b> ${esc(ns.slice(0, 12).join(', '))}${ns.length > 12 ? ` and ${ns.length - 12} more` : ''}. Fix ${MISSED.length > 1 ? 'them' : 'it'} in Excel, then import again.</span><span class="sp"><button class="s p" data-a="missed">Why</button><button class="s g" data-a="missedok">Dismiss</button></span></div>`;
-  }
+  const list = (a) => `${esc(a.slice(0, 12).map((n) => `#${n}`).join(', '))}${a.length > 12 ? ` and ${a.length - 12} more` : ''}`;
+  const readBanner = (cls, kind, a, text, btn) =>
+    a.length ? `<div class="banner ${cls}">${ic('alert')}<span>${text}</span><span class="sp"><button class="s p" data-a="xlnotes" data-k="${kind}">${btn}</button><button class="s g" data-a="xlseen" data-k="${kind}">Dismiss</button></span></div>` : '';
+  const ms = unseen('missed', MISSED), ls = unseen('lost', LOST), fx = unseen('fix', FIXES);
+  h += readBanner('crim', 'missed', ms, `<b>${ms.length} Excel sheet${ms.length > 1 ? 's were' : ' was'} not imported:</b> ${list(ms.map((m) => m.sheet))}. Fix ${ms.length > 1 ? 'them' : 'it'} in Excel, then import again.`, 'Why');
+  h += readBanner('crim', 'lost', ls, `<b>${ls.length} payment${ls.length > 1 ? 's' : ''} in Excel could not be read and ${ls.length > 1 ? 'are' : 'is'} not counted:</b> loan ${list([...new Set(ls.map((x) => x.no))])}.`, 'Show');
+  h += readBanner('amb', 'fix', fx, `<b>${fx.length} payment date${fx.length > 1 ? 's' : ''} in Excel ${fx.length > 1 ? 'were' : 'was'} mistyped.</b> The app used the date that fits the rows around ${fx.length > 1 ? 'them' : 'it'}: loan ${list([...new Set(fx.map((x) => x.no))])}.`, 'Check');
   if (REVIEW) h += `<div class="banner amb">${ic('alert')}<span>Excel changed in a way that needs your decision. Saving to Excel is paused until you choose.</span><span class="sp"><button class="s p" data-a="review">Review changes</button></span></div>`;
   if (INTEG.errors) h += `<div class="banner crim">${ic('alert')}<span><b>Data check:</b> ${INTEG.errors} error${INTEG.errors > 1 ? 's' : ''}. ${esc(INTEG.issues.find((i) => i.level === 'error').msg)}</span><span class="sp"><button class="s" data-a="integ">Show all</button></span></div>`;
   else if (INTEG.warnings && !integSeen && (TAB === 'home' || TAB === 'excel'))
@@ -172,7 +175,7 @@ function chart() {
   const avg = Math.round(total / (cdays * 100)) * 100; // whole rupees
   const step = niceStep(Math.max(...data.map((x) => x.amt), avg) / 4);
   const top = step * 4;
-  const W = PHONE.matches ? 360 : 600, Hh = PHONE.matches ? 180 : 200, L = PHONE.matches ? 38 : 48, R = 6, T = 10, B = 22;
+  const W = PHONE.matches ? 360 : 600, Hh = PHONE.matches ? 180 : 200, L = PHONE.matches ? 38 : 48, R = 40, T = 10, B = 22;
   const pw = W - L - R, ph = Hh - T - B, bw = pw / 30;
   const y = (v) => T + ph - (v / top) * ph;
   let g = '';
@@ -200,7 +203,7 @@ function chart() {
   const qtxt = 30 - q < 3 ? '' : [`Nothing recorded since ${qd}`, `None since ${qd}`, `Since ${qd}`].find((t) => t.length * 5.6 <= zone) || '';
   const quiet = qtxt ? `<text class="qt" x="${(L + q * bw + ((30 - q) * bw) / 2).toFixed(1)}" y="${(T + ph - 9).toFixed(1)}" text-anchor="middle">${qtxt}</text>` : '';
   const lab = (PHONE.matches ? [0, 15, 29] : [0, 10, 20, 29]).map((i) => `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${Hh - 6}" text-anchor="${i === 0 ? 'start' : i === 29 ? 'end' : 'middle'}">${i === 29 ? 'Today' : fmtShort(data[i].d)}</text>`).join('');
-  return `<svg class="chart" id="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Daily collections for the last 30 days. Total ${money(total)}, average ${money(avg)} per collection day.">${g}${bars}<line class="avg" x1="${L}" x2="${W - R}" y1="${ya}" y2="${ya}"/>${quiet}<text class="avgt" x="${W - R - 2}" y="${(+ya - 5).toFixed(1)}" text-anchor="end">Avg ${formatINR(avg, { compact: true })}</text>${lab}</svg>
+  return `<svg class="chart" id="chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Daily collections for the last 30 days. Total ${money(total)}, average ${money(avg)} per collection day.">${g}${bars}<line class="avg" x1="${L}" x2="${W - R}" y1="${ya}" y2="${ya}"/>${quiet}<text class="avgt" x="${W - R + 5}" y="${(+ya - 2).toFixed(1)}">Avg<tspan x="${W - R + 5}" dy="11">${formatINR(avg, { compact: true })}</tspan></text>${lab}</svg>
   <div class="row small mut" style="margin-top:4px"><span>Total <b class="num" style="color:var(--ink)">${money(total)}</b></span><span>Average <b class="num" style="color:var(--ink)">${money(avg)}</b> per collection day</span></div>
   <details class="tv"><summary>Show as table</summary><div class="tw" style="max-height:240px;overflow:auto"><table><thead><tr><th>Date</th><th class="r">Collected</th><th class="r">Loans</th></tr></thead><tbody>${data.slice().reverse().map((x) => `<tr><td>${fmtLong(x.d)}</td><td class="r">${money(x.amt)}</td><td class="r">${x.loans}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
@@ -293,7 +296,8 @@ function loans() {
   const opt = (v, t) => `<option value="${v}" ${U.lsort === v ? 'selected' : ''}>${t}</option>`;
   return `<div class="tbar" style="margin-bottom:10px"><label class="search grow">${ic('search')}<input id="q" type="search" placeholder="Search name, number, work, place, phone" value="${esc(U.lq)}" aria-label="Search loans"></label><select id="so" aria-label="Sort">${opt('no', 'Sort: loan no')}${opt('bal', 'Sort: balance')}${opt('miss', 'Sort: days missed')}${opt('name', 'Sort: name')}${opt('area', 'Sort: area')}</select><button class="p sp" data-a="newloan">Add loan</button></div>
   <div class="seg" role="group" aria-label="Show" style="margin:0 0 14px">${[['active', 'Active'], ['due', 'Behind'], ['closed', 'Closed'], ['all', 'All']].map(([k, t]) => `<button class="${U.lf === k ? 'on' : ''}" data-a="filter" data-f="${k}" aria-pressed="${U.lf === k}">${t} <span class="mut">${all.filter(F[k]).length}</span></button>`).join('')}</div>
-  <div class="card list${PHONE.matches ? ' tiles' : ''}" id="list" style="padding:4px 18px">${I.length ? I.map((x) => loanRow(x.l, x.c, multi)).join('') : '<div class="empty">No loans match.</div>'}</div>`;
+  <div class="card list${PHONE.matches ? ' tiles' : ''}" id="list" style="padding:4px 18px">${I.length ? I.map((x) => loanRow(x.l, x.c, multi)).join('') : '<div class="empty">No loans match.</div>'}</div>
+  ${READ ? `<p class="mut small" id="readline" style="margin:12px 4px 0">${readLine()} If a loan is missing here, that copy of the file ends before it: save Excel, then <button class="lnk" data-a="${H ? 'syncxl' : 'upload'}">${H ? 'sync again' : 'upload it again'}</button>.</p>` : ''}`;
 }
 
 /* --- Collect: built for fast end-of-day entry --- */
@@ -371,6 +375,7 @@ function excel() {
    <div class="row btns">${FSA ? `<button class="p" data-a="connect">${x ? 'Link a different file' : 'Link Excel file'}</button>` : ''}${H && !perm.r ? '<button class="p" data-a="reconnect">Reconnect</button>' : ''}<button ${FSA ? '' : 'class="p"'} data-a="upload">Upload Excel</button><button data-a="dlxl">Download Excel</button>${navigator.share ? '<button data-a="sharexl">Share Excel</button>' : ''}${x ? '<button data-a="pullnow">Sync now</button><button class="d g" data-a="disc">Unlink</button>' : ''}</div>
    ${x ? `<label style="margin-top:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;min-height:0" id="s_write" ${x.write ? 'checked' : ''}> Write changes made in the app back into the Excel file</label>` : ''}
    <p class="mut small" style="margin-bottom:0">${p ? `<b>${p}</b> entr${p === 1 ? 'y' : 'ies'} waiting to reach Excel${xlOffline() ? ' (offline queue, kept on this device)' : ''}.` : 'Excel is up to date with the app.'}${REVIEW ? ' Paused: <button class="s" data-a="review">review Excel changes</button>' : ''}</p>
+   ${READ ? `<p class="small" style="margin:8px 0 0">${readLine()}</p>` : ''}
    ${parseNotes.length ? `<details style="margin-top:10px"><summary class="small">${parseNotes.length} note${parseNotes.length > 1 ? 's' : ''} from the last Excel read</summary><div class="msg">${esc(parseNotes.slice(0, 200).join('\n'))}</div></details>` : ''}</section>
   <section class="card"><h2>Excel backups</h2><p class="mut small" style="margin-top:0">Before every write to Excel the current file is copied as <span class="num">VSM_Finance_YYYY-MM-DD_HH-mm-ss.xlsx</span>. The newest ${BACKUPS} are kept in this browser${DIR ? ` and in the folder “${esc(DIR.name)}”` : ''}.</p>
    ${dirErr ? `<div class="banner amb">${ic('alert')}${esc(dirErr)} <button class="s" data-a="bkdirok">Allow</button></div>` : ''}

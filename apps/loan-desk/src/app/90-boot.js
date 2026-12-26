@@ -89,10 +89,11 @@ const A = {
   close: closeDlg,
   review: openReview,
   integ: openIntegrity,
-  missed: openMissed,
-  missedok: () => {
-    MISSED = [];
-    idbSet('missed', { MISSED, parseNotes }).catch(() => {});
+  xlnotes: (d) => openXlNotes(d.k),
+  xlseen: (d) => {
+    const all = { missed: MISSED, lost: LOST, fix: FIXES }[d.k];
+    for (const x of all) SEEN.add(seenKey[d.k](x));
+    keepRead();
     render();
   },
   integok: () => {
@@ -458,10 +459,19 @@ async function boot() {
     try {
       DIR = (await idbGet('dir')) || null;
       const ms = await idbGet('missed');
-      if (ms && Array.isArray(ms.MISSED) && !MISSED.length) {
-        MISSED = ms.MISSED.filter((m) => m && typeof m.sheet === 'string' && typeof m.why === 'string').slice(0, 500);
-        if (!parseNotes.length && Array.isArray(ms.parseNotes)) parseNotes = ms.parseNotes.filter((x) => typeof x === 'string').slice(0, 500);
-        if (MISSED.length) render();
+      const rd = ms && ms.READ;
+      if (rd && !READ && typeof rd.name === 'string' && Array.isArray(rd.gone)) {
+        READ = { name: rd.name, saved: Number(rd.saved) || 0, at: Number(rd.at) || 0, loans: Number(rd.loans) || 0, lo: String(rd.lo), hi: String(rd.hi), gone: rd.gone.map(String) };
+        render();
+      }
+      if (ms && Array.isArray(ms.MISSED) && !parseNotes.length) {
+        const rows = (a, keys) => (Array.isArray(a) ? a.filter((x) => x && keys.every((k) => typeof x[k] === 'string')).slice(0, 500) : []);
+        MISSED = rows(ms.MISSED, ['sheet', 'why']);
+        LOST = rows(ms.LOST, ['no', 'd', 'a']);
+        FIXES = rows(ms.FIXES, ['no', 'was', 'd']).filter((x) => isISODate(x.d) && Number.isSafeInteger(x.a));
+        if (Array.isArray(ms.SEEN)) SEEN = new Set(ms.SEEN.filter((x) => typeof x === 'string'));
+        if (Array.isArray(ms.parseNotes)) parseNotes = ms.parseNotes.filter((x) => typeof x === 'string').slice(0, 500);
+        render();
       }
       const h = await idbGet('h');
       if (h && S.xl) {

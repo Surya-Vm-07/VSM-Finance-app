@@ -129,13 +129,16 @@ export function mergeLoan(B, L, N, policy, now) {
  * Returns the next {loans, base, del} plus a report; the caller saves only if it accepts.
  */
 export function planSync(state, incoming, policy, now) {
-  const report = { addedLoans: [], changedLoans: [], newPays: 0, conflicts: [], removedPays: [], removedSheets: [] };
+  const report = { addedLoans: [], changedLoans: [], newPays: 0, conflicts: [], removedPays: [], removedSheets: [], deletedHere: [] };
   const inIds = new Set(incoming.map((N) => N.id));
   const byId = new Map(state.loans.map((l) => [l.id, l]));
   const del = new Set(state.del);
   const next = [];
   for (const N of incoming) {
-    if (del.has(N.id)) continue; // deleted in the app; the sheet goes on the next save
+    if (del.has(N.id)) {
+      report.deletedHere.push(N.no); // deleted in the app; the sheet goes on the next save
+      continue;
+    }
     const L = byId.get(N.id);
     if (!L) {
       next.push({ ...pick(N), ...('xlBal' in N ? { xlBal: N.xlBal } : {}), pays: N.pays.map(([d, a]) => excelPay(key(d, a))) });
@@ -169,4 +172,37 @@ export function planSync(state, incoming, policy, now) {
     report,
     review: report.conflicts.length + report.removedPays.length + report.removedSheets.length > 0,
   };
+}
+
+/**
+ * The part of a plan that needs no decision even when the rest waits for one: loans that are only in Excel.
+ * They touch nothing in the app, so they must not be held back by a conflict on another loan.
+ */
+export function addNewLoans(state, plan) {
+  const ids = new Set(plan.report.addedLoans);
+  const base = { ...state.base };
+  for (const id of ids) base[id] = plan.base[id];
+  return { loans: [...state.loans, ...plan.loans.filter((l) => ids.has(l.id))], base };
+}
+
+/**
+ * Earlier reads took a mistyped future date ("08/12/2027") as it stood. Now that the parser puts such dates
+ * right, move the same payment in the app and in the merge base, so it is not seen as removed and added again.
+ * fixes: parseWorkbook().fixes. Returns new {loans, base}; the input is untouched.
+ */
+export function applyDateFixes(state, fixes) {
+  const loans = state.loans.slice();
+  const base = { ...state.base };
+  for (const f of fixes) {
+    if (!f.from) continue;
+    const i = loans.findIndex((l) => l.id === f.id);
+    const b = base[f.id];
+    if (i < 0 || !b) continue;
+    const bi = b.pays.findIndex((p) => p[0] === f.from && p[1] === f.a);
+    const p = livePays(loans[i]).find((x) => x.d === f.from && x.a === f.a);
+    if (bi < 0 || !p) continue;
+    loans[i] = { ...loans[i], pays: sortPays(loans[i].pays.map((x) => (x.id === p.id ? { ...x, d: f.d } : x))) };
+    base[f.id] = { ...b, pays: b.pays.map((x, k) => (k === bi ? [f.d, f.a] : x)).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)) };
+  }
+  return { loans, base };
 }

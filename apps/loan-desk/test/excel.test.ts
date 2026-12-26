@@ -160,6 +160,52 @@ describe('Excel read/write', () => {
     expect([ws.getCell('H1').value, ws.getCell('H2').value]).toEqual(['Mobile', 9876543210]);
   });
 
+  const typed = (rows: [any, any][]) => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('7');
+    ws.getRow(1).values = ['No', 'Name', 'Work', 'Native', 'Amount', 'Date'];
+    ws.getRow(2).values = [7, 'Test Borrower T', '', 'Sholai', 5000, '01/12/2026'];
+    rows.forEach(([d, a], i) => {
+      ws.getCell(5 + i, 2).value = d;
+      ws.getCell(5 + i, 3).value = a;
+    });
+    return wb;
+  };
+
+  it('puts mistyped payment dates right from the rows around them, and lists each one', async () => {
+    const wb = typed([['12/12/2026', 100], ['14/13/2026', 200], ['1512/2026', 100], ['16/12/2027', 50], ['17/12/2026', 100]]);
+    const r = parseWorkbook(await roundTrip(wb), '2026-12-20');
+    expect(r.loans[0].pays).toEqual([['2026-12-12', 10000], ['2026-12-14', 20000], ['2026-12-15', 10000], ['2026-12-16', 5000], ['2026-12-17', 10000]]);
+    expect(r.fixes).toEqual([
+      { id: 'V7', no: '7', row: 6, was: '14/13/2026', from: '', d: '2026-12-14', a: 20000 },
+      { id: 'V7', no: '7', row: 7, was: '1512/2026', from: '', d: '2026-12-15', a: 10000 },
+      { id: 'V7', no: '7', row: 8, was: '16/12/2027', from: '2027-12-16', d: '2026-12-16', a: 5000 },
+    ]);
+    expect(r.lost).toEqual([]);
+  });
+
+  it('saving a loan never erases notes or payment rows the app could not read', async () => {
+    const wb = typed([['12/12/2026', 100], ['next week', 500], ['13/12/2026', 100], ['25 Days', 'Done']]);
+    const r = parseWorkbook(wb, '2026-12-20');
+    expect(r.lost).toEqual([{ no: '7', row: 6, d: 'next week', a: '500' }]);
+    applyToWorkbook(wb, [{ ...r.loans[0], pays: [...r.loans[0].pays.map(([d, a]: any) => pay(d, a)), pay('2026-12-14', 10000), pay('2026-12-15', 10000)] }], []);
+    const again = parseWorkbook(await roundTrip(wb), '2026-12-20');
+    expect(again.loans[0].pays).toHaveLength(4);
+    expect(again.lost.map((x: any) => [x.d, x.a])).toEqual([['next week', '500']]);
+    const text = [9, 10, 11].map((i) => [wb.getWorksheet('7').getCell(i, 2).value, wb.getWorksheet('7').getCell(i, 3).value]);
+    expect(text).toContainEqual(['25 Days', 'Done']);
+  });
+
+  it('reads a mobile number typed in G2 with no heading, and adds the heading on save', () => {
+    const wb = typed([]);
+    const ws = wb.getWorksheet('7');
+    ws.getCell('G2').value = 9876543210;
+    const l = parseWorkbook(wb).loans[0];
+    expect(l.phone).toBe('9876543210');
+    applyToWorkbook(wb, [{ ...l, pays: [] }], []);
+    expect([ws.getCell('G1').value, ws.getCell('G2').value]).toEqual(['Mobile', 9876543210]);
+  });
+
   it('flags a new loan sheet with no loan date and no payments', async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('340');

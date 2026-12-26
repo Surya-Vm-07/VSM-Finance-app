@@ -121,12 +121,27 @@ function openIntegrity() {
   });
   render();
 }
-function openMissed() {
-  ask({
-    title: `${MISSED.length} sheet${MISSED.length > 1 ? 's' : ''} not imported`,
-    body: `<p class="mut small" style="margin-top:0">Each loan sheet needs row 1 headers (No, Name, Amount, Date) and the values in row 2: a name, the loan amount and the loan date. Fix these in Excel and import the file again (Excel tab).</p><div style="max-height:46vh;overflow:auto">${MISSED.map((m) => `<div class="issue"><span class="pill high">#${esc(m.sheet)}</span><span style="flex:1">${esc(m.why)}</span></div>`).join('')}</div>`,
-    choices: [{ k: 'cancel', label: 'Close' }],
-  });
+/** What the last Excel read could not take as it stood. kind: missed | lost | fix */
+function openXlNotes(kind) {
+  const row = (pill, cls, text) => `<div class="issue"><span class="pill ${cls}">#${esc(pill)}</span><span style="flex:1">${text}</span></div>`;
+  const V = {
+    missed: () => ({
+      title: `${MISSED.length} sheet${MISSED.length > 1 ? 's' : ''} not imported`,
+      intro: 'Each loan sheet needs row 1 headers (No, Name, Amount, Date) and the values in row 2: a name, the loan amount and the loan date. Fix these in Excel, then import again.',
+      rows: MISSED.map((m) => row(m.sheet, 'high', esc(m.why))),
+    }),
+    lost: () => ({
+      title: `${LOST.length} payment${LOST.length > 1 ? 's' : ''} not counted`,
+      intro: 'The date or the amount in these rows cannot be read, so the balance in the app is too high. Correct them in Excel. The app leaves the rows as they are.',
+      rows: LOST.map((x) => row(x.no, 'high', `Row ${x.row}: date “${esc(x.d || 'empty')}”, amount “${esc(x.a || 'empty')}”`)),
+    }),
+    fix: () => ({
+      title: `${FIXES.length} payment date${FIXES.length > 1 ? 's' : ''} corrected`,
+      intro: 'Check each one, and correct the cell in Excel. The app also writes the right date the next time it saves that loan.',
+      rows: FIXES.map((x) => row(x.no, 'mid', `Row ${x.row}, ${money(x.a)}: typed “${esc(x.was)}”, read as <b>${fmtDMY(x.d)}</b>`)),
+    }),
+  }[kind]();
+  ask({ title: V.title, body: `<p class="mut small" style="margin-top:0">${V.intro}</p><div style="max-height:46vh;overflow:auto">${V.rows.join('')}</div>`, choices: [{ k: 'cancel', label: 'Close' }] });
 }
 function multiDialog(id) {
   const g = multiLoans(items()).get(id);

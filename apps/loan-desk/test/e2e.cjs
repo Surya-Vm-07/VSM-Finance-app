@@ -330,7 +330,8 @@ async function desktop(browser, xlsxPath) {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(window.__xl.bytes);
     for (const o of ops) {
-      const ws = wb.getWorksheet(o.sheet);
+      const ws = wb.getWorksheet(o.sheet) || wb.addWorksheet(o.sheet);
+      if (o.rows) { o.rows.forEach((r, i) => { ws.getRow(i + 1).values = r; }); continue; }
       if (o.clearAmount !== undefined) {
         for (let r = 5; r < 106; r++) if (ws.getCell(r, 3).value === o.clearAmount) { ws.getCell(r, 2).value = null; ws.getCell(r, 3).value = null; }
       } else if (o.date) ws.getCell(o.addr).value = new Date(o.date + 'T00:00:00Z');
@@ -398,8 +399,15 @@ async function desktop(browser, xlsxPath) {
   });
 
   await step('a payment deleted in Excel needs a decision; "Use Excel" voids it with a reason', async () => {
-    await excelEdit([{ sheet: '202', clearAmount: 99 }]);
+    await excelEdit([
+      { sheet: '202', clearAmount: 99 },
+      { sheet: '340', rows: [['No', 'Name', 'Work', 'Native', 'Amount', 'Date'], [340, 'Test Borrower New', '', 'Sholai', 5000, '01/12/2026']] },
+    ]);
     await p.locator('.banner', { hasText: 'needs your decision' }).waitFor({ timeout: 10000 });
+    // A loan that is only in Excel does not wait for the decision, and the page says which file it read.
+    await nav('Loans');
+    await p.getByRole('button', { name: 'Test Borrower New', exact: true }).first().waitFor();
+    await p.locator('#readline', { hasText: /VSM Finance\.xlsx.*to #340/ }).waitFor();
     await p.getByRole('button', { name: 'Review changes' }).first().click();
     await expectText('Payments removed in Excel', cfm);
     await choose("Use Excel's version");

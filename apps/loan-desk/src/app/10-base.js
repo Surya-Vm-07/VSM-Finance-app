@@ -9,7 +9,7 @@ import {
   MODES, MODE_LABEL, FIELDS, addPayment, calc, checkPayment, cleanLine, cleanPhone, cleanText, dayStats,
   livePairs, livePays, multiLoans, nextLoanNo, paidOn, pick, series, sortLoans, voidPayment,
 } from '../core/model.js';
-import { isDirty, pendingEntries, planSync, sameMultiset } from '../core/merge.js';
+import { addNewLoans, applyDateFixes, isDirty, pendingEntries, planSync, sameMultiset } from '../core/merge.js';
 import { reconcile } from '../core/integrity.js';
 import { applyToWorkbook, checkXlsxBytes, checkXlsxFile, formulaSafe, parseWorkbook } from '../core/excel.js';
 import { TPL_EN, TPL_TA, cleanSettings, cleanState } from '../core/state.js';

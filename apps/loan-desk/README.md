@@ -141,11 +141,16 @@ Each loan is a sheet:
 - **Row 1** holds the headers: `No, Name, Work, Native, Amount, Date`, plus optional `Mobile, Address, Notes`.
   Common spellings are read too (`S.No`, `Customer Name`, `Area`, `Loan Amount`, `Phone No`); an exact name wins
   over a look-alike. A sheet named like a loan number with nothing in A1:F1 is read by position.
+  A 10-digit mobile in G2 is read even with no heading.
 - **Row 2** holds the values. Dates may be Excel dates or typed: `24/12/2026`, `24-12-26`, `24 Dec 2026`.
 - **Rows 5 and down** hold the payments, with the date in column B and the amount in column C.
 
 A loan sheet that cannot be read is named in a red banner; **Why** gives the reason. Lists are in loan-number order
 by default. The app never writes into a column that has another heading.
+A mistyped payment date (`14/13/2026`, `0612/2026`, `08/12/2027`) is read as the one date that fits between the rows
+around it and listed under **Check**; if more than one date fits, the row is reported as not counted. Notes such as
+`84 Days | Done` and rows the app cannot read are kept when it saves. The Loans page shows which copy of the file was
+read, when that file was saved, and its last loan number.
 
 Exports keep this layout, including the `SUM` formulas.
 
