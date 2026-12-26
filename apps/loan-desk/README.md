@@ -87,6 +87,14 @@ another device), entries are still saved on the device at once and counted as "N
 header, in a banner and on the Collect strip. **Reconnect & sync to Excel** re-links and writes them in
 one go, through the steps above. Recording is locked only if the browser cannot store data either.
 
+**One book at a time.** Linking or uploading a newer copy of the same book updates the app. A different book
+(other borrowers under the same loan numbers) replaces the app's loans, after a question; two books are never merged.
+**Unlink and clear** empties the app and leaves the Excel file alone, offering to save waiting entries first. The last
+cleared book is kept on the device: **Bring back** or **Delete copy** in the Excel tab.
+
+**Permission.** Browsers drop a site's file permission when it closes, and only a click may ask for it again. The first
+click after opening the app asks by itself, once.
+
 Sheets, styles and formulas are kept: the payment total stays where the book has it (`C106`,
 `SUM(C5:C104)`) and `D5` keeps `SUM(E2-C106)`. The total row only moves down when a loan has more
 payments than rows. On Android there is no live link: use Import, then Share or Download.

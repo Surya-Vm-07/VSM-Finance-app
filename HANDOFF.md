@@ -9,7 +9,7 @@
 | Last updated | 2026-12-26 |
 | Branch | `claude/vsm-finance-android-saas-k7otdl` |
 | Last reviewed base | `222d220` (handoff docs, loan engine, AI engine) |
-| Tests | **327 / 327 passing** (21 files); acceptance 124 / 124; Loan Desk e2e all green (phone, desktop, guards), 3 consecutive runs |
+| Tests | **328 / 328 passing** (21 files); acceptance 124 / 124; Loan Desk e2e all green (phone, desktop, guards), 3 consecutive runs |
 | Typecheck | **clean** (strict, 5 tsconfig projects) |
 | Build | `vite build` OK; main bundle ≈ 526 KB (162 KB gzipped) |
 
@@ -37,7 +37,7 @@
 > - [x] 2026-12-21 phone pass (AUDIT_REPORT.md §8.1): list tiles on every page, bottom-sheet dialogs and menus,
 >   PIN keypad that opens on the last digit; fixed D8 (payment lost when an Excel merge landed during a question),
 >   D9 (area search never filtered), D10 (phone keyboard closed the area picker)
-> - [x] 2026-12-26 import and order pass (AUDIT_REPORT.md §8.2, E1–E8): loan-number order by default, unread sheets
+> - [x] 2026-12-26 import and order pass (AUDIT_REPORT.md §8.2, E1–E10): loan-number order by default, unread sheets
 >   named in a banner, more header and date spellings, saves never touch a foreign column, chart scale fixed
 > - [x] Published 2026-12-15 by the developer: https://surya-vm-07.github.io/VSM-Finance-app/ (deploy reported done; not reachable from the agent
 >   sandbox, so unverified by the agent. Pages was never enabled until 2026-12-21; first green deploy
@@ -82,7 +82,7 @@ passbook, reverse. No native (Step 6) work yet.
   - manifest `allowBackup=false` plus `dataExtractionRules`
   - `network_security_config`, R8
   - `net.zetetic:sqlcipher-android:4.20.0`
-- [x] **Tests** (2026-12-26): `npm test` 327 in 21 files (loan-desk 91 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps (two green runs). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
+- [x] **Tests** (2026-12-26): `npm test` 328 in 21 files (loan-desk 92 of them) plus `npm run test:acceptance` 124 in 8 files; Loan Desk e2e 24 steps (two green runs). Browser flow checked with Playwright on dev and production preview. Android E2E plan written (TEST_PLAN.md §3), not executed
 
 ## 2. Repository tree and key file map
 
@@ -467,6 +467,8 @@ Supabase Postgres with RLS on the server). Review the change below. Answer each 
     (commitSync mutating loans in place, or a version counter that refuses writes started before a merge)?
 39. **PIN length stored** (`sec.len`) so the keypad opens on the last digit. It tells an attacker the length;
     acceptable for a screen lock?
+42. **Unlink clears the app** (`src/app/20-excel.js` `clearBook`, `undoClear`; developer's request). One plain copy
+    stays in IndexedDB until deleted or replaced; the audit log is never cleared. Is `sameBook`'s 50% rule safe?
 41. **Date repair** (`src/core/dates.js` `repairDate`, `excel.js` `payRows`). It changes a payment date, never an
     amount, only when exactly one date fits, and lists it. Is that the right line, or should each need a tap?
 40. **Header aliases and positional sheets** (`src/core/excel.js` `headKey`, `looksPositional`, `writeLoan`). Can any

@@ -174,6 +174,8 @@ const A = {
   connect: connectXl,
   reconnect: reconnectXl,
   disc: disconnectXl,
+  undoclear: undoClear,
+  undodrop: dropUndo,
   upload: () => $('#fx').click(),
   dlxl: downloadXl,
   sharexl: shareXl,
@@ -473,10 +475,16 @@ async function boot() {
         if (Array.isArray(ms.parseNotes)) parseNotes = ms.parseNotes.filter((x) => typeof x === 'string').slice(0, 500);
         render();
       }
+      const u = await idbGet('undo');
+      if (u && Array.isArray(u.loans)) {
+        UNDO = { at: Number(u.at) || 0, name: String(u.name), n: u.loans.length };
+        if (TAB === 'excel') render();
+      }
       const h = await idbGet('h');
       if (h && S.xl) {
         H = h;
         await chkPerm();
+        askOnFirstClick();
         render();
         if (perm.r) tick();
       }

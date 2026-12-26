@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatINR, toPaise, toRupeeText, sumPaise } from '../src/core/money.js';
 import { addDays, collectionDays, daysBetween, isISODate, repairDate, toISODate, weekday } from '../src/core/dates.js';
 import { addPayment, calc, checkPayment, dayStats, multiLoans, series, severity, usualAmount, voidPayment } from '../src/core/model.js';
-import { addNewLoans, applyDateFixes, isDirty, mergeLoan, planSync } from '../src/core/merge.js';
+import { addNewLoans, applyDateFixes, isDirty, mergeLoan, planSync, sameBook } from '../src/core/merge.js';
 import { reconcile } from '../src/core/integrity.js';
 import { cleanState } from '../src/core/state.js';
 
@@ -178,6 +178,18 @@ describe('merge with Excel', () => {
     expect(keep.loans).toHaveLength(1);
     expect(isDirty(keep.loans[0], keep.base.V11)).toBe(true); // will be written back
     expect(planSync(st, [], 'excel', 1).loans).toHaveLength(0);
+  });
+  it('tells a newer copy of the same book from a different book', () => {
+    const mk = (no: string, name: string, amt = 100000, start = '2026-12-01') => loan(no, amt, start, [], { name });
+    const st = (ls: any[]) => ({ loans: ls, base: Object.fromEntries(ls.map((l) => [l.id, base(l, [])])), del: [] });
+    const A = st([mk('101', 'Test A'), mk('102', 'Test B'), mk('103', 'Test C')]);
+    expect(sameBook(A, [mk('101', ' test  a '), mk('102', 'Test B'), mk('103', 'Renamed'), mk('104', 'New')])).toBe(true);
+    expect(sameBook(A, [mk('101', 'X', 7, '2026-01-01'), mk('102', 'Y', 7, '2026-01-01'), mk('103', 'Test C')])).toBe(false);
+    expect(sameBook(A, [mk('900', 'Test A')])).toBe(false); // no sheet in common
+    expect(sameBook(st([]), [mk('101', 'X')])).toBe(true);
+    // Loans added only in the app: fine beside a file, unless the file uses the same number.
+    const own = { loans: [mk('201', 'Mine')], base: {}, del: [] };
+    expect([sameBook(own, [mk('101', 'X')]), sameBook(own, [mk('201', 'X')])]).toEqual([true, false]);
   });
   it('a corrected date moves the payment the app already has, so nothing looks removed', () => {
     const L = loan('14', 100000, '2026-12-01', [pay('2026-12-07', 1000), pay('2027-12-08', 500)]);

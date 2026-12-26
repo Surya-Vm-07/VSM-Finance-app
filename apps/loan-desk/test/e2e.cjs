@@ -470,6 +470,143 @@ async function desktop(browser, xlsxPath) {
   await ctx.close();
 }
 
+/*
+ * One book at a time, with the browser's own file handles (private file system), which survive a reload the way
+ * a picked file does. Permission is simulated: gone after each page load, granted only when asked for.
+ */
+async function switching(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await ctx.addInitScript(() => {
+    let perm = sessionStorage.getItem('perm0') ? 'prompt' : 'granted';
+    sessionStorage.setItem('perm0', '1');
+    window.__asks = 0;
+    FileSystemHandle.prototype.queryPermission = async () => perm;
+    FileSystemHandle.prototype.requestPermission = async () => { window.__asks++; return (perm = 'granted'); };
+    window.showOpenFilePicker = async () => [await (await navigator.storage.getDirectory()).getFileHandle(window.__pick)];
+    window.__book = async (name, from, to, who) => {
+      const wb = new ExcelJS.Workbook();
+      for (let i = from; i <= to; i++) {
+        const ws = wb.addWorksheet(String(i));
+        ws.getRow(1).values = ['No', 'Name', 'Work', 'Native', 'Amount', 'Date'];
+        ws.getRow(2).values = [i, `${who} ${i}`, '', 'Sholai', who === 'Test Alpha' ? 5000 : 7000, who === 'Test Alpha' ? '01/11/2026' : '02/11/2026'];
+      }
+      const w = await (await (await navigator.storage.getDirectory()).getFileHandle(name, { create: true })).createWritable();
+      await w.write(await wb.xlsx.writeBuffer());
+      await w.close();
+    };
+    window.__read = async (name) => {
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(await (await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile()).arrayBuffer());
+      return wb.worksheets.map((w) => ({ no: w.name, name: w.getCell('B2').value, pay: w.getCell('C5').value }));
+    };
+  });
+  const p = await ctx.newPage();
+  const { errors, step, toast, nav, expectText, cfm, choose, drawer, closeDrawer } = harness(p, '[books]');
+  await p.goto(URL_);
+  await p.evaluate(async () => {
+    await window.__book('old.xlsx', 101, 103, 'Test Alpha');
+    await window.__book('newer.xlsx', 101, 105, 'Test Alpha');
+    await window.__book('other.xlsx', 101, 102, 'Test Beta');
+  });
+  const link = async (name) => {
+    await p.evaluate((n) => { window.__pick = n; }, name);
+    await nav('Excel');
+    await p.locator('[data-a=connect]').first().click();
+  };
+  const names = async () => {
+    await nav('Loans');
+    await p.locator('#m [data-a=filter][data-f=all]').click();
+    return (await p.locator('#list [data-a=open].lnk, #list .t-name').allInnerTexts()).map((x) => x.trim());
+  };
+  const expectNames = async (who, n) => {
+    const got = await names();
+    if (got.length !== n || got.some((x) => !x.startsWith(who))) throw new Error(`expected ${n} × ${who}, got ${got.join(', ')}`);
+  };
+  const pay = async (name, amount) => {
+    await nav('Loans');
+    await p.getByRole('button', { name, exact: true }).first().click();
+    await p.locator('#pa').fill(amount);
+    await drawer.getByRole('button', { name: 'Add payment' }).click();
+    await toast(/recorded/);
+    await closeDrawer();
+  };
+
+  await step('a newer copy of the same book updates the app with no question', async () => {
+    await link('old.xlsx');
+    await toast(/3 new/);
+    await expectNames('Test Alpha', 3);
+    await link('newer.xlsx');
+    await toast(/2 new/);
+    if (await cfm.isVisible()) throw new Error('asked a question for the same book');
+    await expectNames('Test Alpha', 5);
+  });
+
+  await step('a different book asks, Cancel changes nothing, Switch shows only the new book', async () => {
+    await link('other.xlsx');
+    await expectText('This is a different loan book', cfm);
+    await choose('Cancel');
+    await expectNames('Test Alpha', 5);
+    await link('other.xlsx');
+    await choose('Switch to this book');
+    await toast(/2 new/);
+    await expectNames('Test Beta', 2);
+    const old = await p.evaluate(() => window.__read('newer.xlsx'));
+    if (old.length !== 5 || old.some((x) => !x.name.startsWith('Test Alpha'))) throw new Error('the old file was changed');
+  });
+
+  await step('Bring back returns the old book with its link; the other book becomes the kept copy', async () => {
+    await nav('Excel');
+    await p.locator('[data-a=undoclear]').click();
+    await choose('Bring back');
+    await toast(/5 loans brought back/);
+    await expectNames('Test Alpha', 5);
+    await nav('Excel');
+    await p.locator('#undo', { hasText: '2 loans from other.xlsx' }).waitFor();
+    await p.locator('.chip.live').waitFor();
+  });
+
+  await step('after reopening, the first click asks for the file once, and payments reach it again', async () => {
+    await p.reload();
+    await p.locator('.banner', { hasText: 'needs your permission' }).waitFor();
+    if (await p.evaluate(() => window.__asks)) throw new Error('asked before any click');
+    await nav('Loans');
+    await p.locator('.chip.live').waitFor();
+    if ((await p.evaluate(() => window.__asks)) !== 1) throw new Error('should ask exactly once');
+    await pay('Test Alpha 104', '70');
+    await toast(/Saved to newer\.xlsx/);
+    const f = await p.evaluate(() => window.__read('newer.xlsx'));
+    if (f.find((x) => x.no === '104').pay !== 70) throw new Error('payment not in the file');
+  });
+
+  await step('Unlink offers to save what is waiting, then clears the app; the file keeps everything', async () => {
+    await p.locator('#nav button', { hasText: 'Excel' }).click();
+    await p.locator('#s_write').uncheck();
+    await pay('Test Alpha 105', '90');
+    await nav('Excel');
+    await p.locator('#s_write').evaluate((x) => { x.checked = true; }); // not saved yet: only the box
+    await p.locator('[data-a=disc]').click();
+    await expectText('1 entry has not reached Excel yet', cfm);
+    await choose('Cancel');
+    await p.locator('#s_write').dispatchEvent('change');
+    await toast(/Saved to newer\.xlsx/);
+    await p.locator('[data-a=disc]').click();
+    await choose('Unlink and clear');
+    await toast(/App cleared/);
+    await p.reload();
+    await expectText('Welcome to VSM Finance');
+    const f = await p.evaluate(() => window.__read('newer.xlsx'));
+    if (f.length !== 5 || f.find((x) => x.no === '105').pay !== 90) throw new Error('file lost data: ' + JSON.stringify(f));
+    await link('other.xlsx');
+    await toast(/2 new/);
+    await expectNames('Test Beta', 2);
+  });
+
+  await step('no console errors, CSP violations or native dialogs', async () => {
+    if (errors.length) throw new Error(errors.join(' | '));
+  });
+  await ctx.close();
+}
+
 /* Guards that need their own browser contexts: one open copy, no framing, storage beyond localStorage. */
 async function guards(browser) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -537,6 +674,7 @@ async function main() {
   try {
     await phone(browser);
     await desktop(browser, path.join(tmp, 'book.xlsx'));
+    await switching(browser);
     await guards(browser);
   } finally {
     await browser.close();

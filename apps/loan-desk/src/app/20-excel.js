@@ -61,7 +61,7 @@ async function syncXl() {
   if (!FSA) return toast('This browser cannot write to a file. Use Download Excel or Share Excel to send the latest book.');
   if (!H) return connectXl();
   await reconnectXl();
-  if (!perm.w) return toast('Excel is still read-only here. Allow editing when Chrome asks, then try again.');
+  if (!perm.w) return toast('Excel is still read-only here. Allow editing when the browser asks, then try again.');
   if (!REVIEW) await pushXl();
   render();
 }
@@ -75,24 +75,178 @@ async function chkPerm() {
     perm = { r: false, w: false };
   }
 }
+/** Wait until no read or save is running, so a file is never swapped under one. */
+async function idle() {
+  while (busy) await new Promise((r) => setTimeout(r, 60));
+}
+/** Read a picked file: checked and parsed, nothing changed yet. */
+async function readBookFile(f) {
+  if (f.size > MAXF) throw new Error('the file is larger than 20 MB');
+  const buf = await f.arrayBuffer();
+  const bad = checkXlsxBytes(buf);
+  if (bad) throw new Error(bad.replace(/\.$/, ''));
+  const parsed = parseWorkbook(await loadWb(buf));
+  if (!parsed.loans.length) throw new Error('no loan sheets found in this workbook');
+  return { buf, parsed, meta: { mtime: f.lastModified, size: f.size, hash: await sha(buf) } };
+}
 async function connectXl() {
-  if (!FSA) return toast('This browser cannot link a file. Use Upload Excel instead (Chrome or Edge on a computer can link live).');
+  if (!FSA) return toast('This browser cannot link a file. Use Upload Excel instead (Chrome, Edge or Opera on a computer can link live).');
   try {
     const [h] = await window.showOpenFilePicker({ types: [{ description: 'Excel workbook', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }] });
-    H = h;
-    await idbSet('h', h);
     try {
       await h.requestPermission({ mode: 'readwrite' });
     } catch {
       /* read-only is still useful */
     }
-    await chkPerm();
+    const book = await readBookFile(await h.getFile());
+    if (!(await admitBook(book.parsed, h.name))) return;
+    await idle();
+    H = h;
+    REVIEW = null;
     S.xl = { name: h.name, mtime: 0, size: 0, hash: '', at: '', write: true, dir: S.xl ? S.xl.dir : '' };
     save();
-    await pullXl(true);
+    await idbSet('h', h);
+    await chkPerm();
+    ingest(book.parsed, book.buf, book.meta, 'link');
+    render();
+    if (!REVIEW && pendingCount()) schedulePush();
   } catch (e) {
     if (e.name !== 'AbortError') toast(`Could not open the file: ${e.message}`);
   }
+}
+
+/* ---------- one book at a time: unlink clears the app, a different book replaces it ---------- */
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
+/** What the last clear took out: {at, name, n}. The copy itself is in IndexedDB under 'undo'. */
+let UNDO = null;
+/** Keep one copy, then take every loan out of the app. The Excel file is not touched. false = nothing changed. */
+async function clearBook(why) {
+  const name = (S.xl && S.xl.name) || (READ && READ.name) || 'this app';
+  await idle();
+  busy = true;
+  try {
+    const copy = { at: Date.now(), name, n: S.loans.length, loans: S.loans, base: S.base, del: S.del, log: S.log, xl: S.xl };
+    if (!(await idbSet('undo', copy))) {
+      toast('This browser could not keep a copy, so nothing was cleared. Download the Excel first.');
+      return false;
+    }
+    await idbSet('undoh', H);
+    UNDO = { at: copy.at, name, n: copy.n };
+    audit('CLEAR', { note: `${why}: ${plural(copy.n, 'loan')} from ${name}` });
+    H = null;
+    perm = { r: false, w: false };
+    REVIEW = null;
+    READ = null;
+    xlErr = '';
+    [MISSED, FIXES, LOST, parseNotes] = [[], [], [], []];
+    SEEN = new Set();
+    Object.assign(S, { loans: [], base: {}, del: [], log: [], xl: null });
+    Object.assign(U, blankFilters());
+    integSeen = false;
+    ITEMS = null;
+    save();
+    keepRead();
+    await idbSet('h', null);
+    await idbSet('last', null);
+    runIntegrity();
+  } finally {
+    busy = false;
+  }
+  return true;
+}
+/** Another copy of the same book goes straight in. A different book replaces the app's loans, after a question. */
+async function admitBook(parsed, name) {
+  if (sameBook(S, parsed.loans)) return true;
+  const n = pendingEntries(S);
+  const f = sortLoans(parsed.loans);
+  const a = await ask({
+    title: 'This is a different loan book',
+    body: `<b>${esc(name)}</b> has ${plural(f.length, 'loan')}, #${esc(f[0].no)} to #${esc(f[f.length - 1].no)}, with other borrowers. The app will show only this book. Its ${plural(S.loans.length, 'loan')} from ${esc((S.xl && S.xl.name) || (READ && READ.name) || 'before')} will be cleared.` +
+      (n ? `<br><b class="crim">${plural(n, 'entry has', 'entries have')} not reached the old Excel file.</b>` : '') +
+      '<br>One copy is kept in the Excel tab, so you can bring them back.',
+    choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Switch to this book', cls: 'p' }],
+  });
+  return !!a && a.k === 'go' && clearBook('Switched book');
+}
+async function disconnectXl() {
+  if (!S.loans.length && !S.xl) return;
+  const n = S.xl ? pendingEntries(S) : 0;
+  const what = S.xl ? 'Unlink' : 'Clear';
+  const a = await ask({
+    title: S.xl ? 'Unlink and clear the app?' : 'Clear all loans from the app?',
+    body: `${plural(S.loans.length, 'loan')} will leave the app. ${S.xl ? 'Your Excel file is not changed.' : ''}` +
+      (n ? `<br><b class="crim">${plural(n, 'entry has', 'entries have')} not reached Excel yet.</b> Save first, or your Excel file will not have ${n === 1 ? 'it' : 'them'}.` : '') +
+      '<br>One copy is kept in the Excel tab, so you can bring them back.',
+    choices: [
+      { k: 'cancel', label: 'Cancel' },
+      { k: 'go', label: n ? 'Unlink without saving' : `${what} and clear`, cls: 'd' },
+      ...(n && H ? [{ k: 'save', label: 'Save to Excel, then unlink', cls: 'p' }] : []),
+    ],
+  });
+  if (!a || a.k === 'cancel') return;
+  if (a.k === 'save') {
+    await syncXl();
+    await idle();
+    if (REVIEW || pendingEntries(S)) return toast('Not everything reached Excel, so nothing was cleared.');
+  }
+  if (!(await clearBook(what === 'Unlink' ? 'Unlinked' : 'Cleared'))) return;
+  render();
+  toast('App cleared. Link or upload a workbook to start with it.');
+}
+/** Put the last cleared book back. What the app holds now takes its place as the kept copy. */
+async function undoClear() {
+  const c = await idbGet('undo');
+  const n = c && cleanState({ ...c, v: 3 });
+  if (!n || !n.loans.length) return toast('There is no copy to bring back.');
+  const h = await idbGet('undoh');
+  if (S.loans.length) {
+    const a = await ask({
+      title: `Bring back ${plural(n.loans.length, 'loan')}?`,
+      body: `They are from ${esc(c.name)}, cleared ${minuteStamp(c.at)}. The ${plural(S.loans.length, 'loan')} in the app now will be cleared and kept as the copy instead.`,
+      choices: [{ k: 'cancel', label: 'Cancel' }, { k: 'go', label: 'Bring back', cls: 'p' }],
+    });
+    if (!a || a.k !== 'go' || !(await clearBook('Swapped back'))) return;
+  } else {
+    await idbSet('undo', null);
+    await idbSet('undoh', null);
+    UNDO = null;
+  }
+  Object.assign(S, { loans: n.loans, base: n.base, del: n.del, log: n.log, xl: n.xl });
+  H = h && n.xl ? h : null;
+  await idbSet('h', H);
+  audit('UNDO', { note: `${plural(n.loans.length, 'loan')} from ${c.name}` });
+  save();
+  await chkPerm();
+  touched();
+  toast(`${plural(n.loans.length, 'loan')} brought back.`);
+}
+async function dropUndo() {
+  await idbSet('undo', null);
+  await idbSet('undoh', null);
+  UNDO = null;
+  render();
+  toast('The kept copy is deleted.');
+}
+/**
+ * Browsers drop a site's file permission when it closes, and only a click may ask for it again. So the first
+ * click after opening asks by itself; nobody has to find the Reconnect button. Asked once per opening.
+ */
+function askOnFirstClick() {
+  if (!H || perm.w || !S.xl || !S.xl.write) return;
+  const on = async (e) => {
+    if (!$('#lock').hidden) return;
+    document.removeEventListener('click', on, true);
+    if (!H || perm.w || (e.target.closest && e.target.closest('[data-a="syncxl"],[data-a="connect"],[data-a="reconnect"],[data-a="disc"]'))) return;
+    try {
+      await H.requestPermission({ mode: 'readwrite' });
+    } catch {
+      /* the banner still offers Reconnect */
+    }
+    await chkPerm();
+    render();
+    if (perm.r) tick();
+  };
+  document.addEventListener('click', on, true);
 }
 async function reconnectXl() {
   if (!H) return;
@@ -109,16 +263,6 @@ async function reconnectXl() {
   await pullXl(true);
   render();
 }
-async function disconnectXl() {
-  H = null;
-  S.xl = null;
-  REVIEW = null;
-  await idbSet('h', null);
-  save();
-  render();
-  toast('Excel link removed. Your data stays in the app.');
-}
-
 /**
  * Bring a parsed workbook into the app. Safe changes apply at once. Anything that would
  * overwrite or drop data in the app waits for a person (REVIEW) and blocks saving to Excel.
@@ -225,6 +369,10 @@ function openReview() {
   });
 }
 
+const readErr = (e) =>
+  e.name === 'NotFoundError'
+    ? `“${S.xl ? S.xl.name : 'The file'}” is not where it was: it was moved, renamed or deleted. Press Link a different file in the Excel tab and pick it again. Your loans stay in the app.`
+    : `Could not read Excel (${e.message || e.name}). Will retry.`;
 async function pullXl(force) {
   if (!H || busy) return;
   busy = true;
@@ -245,7 +393,7 @@ async function pullXl(force) {
       ingest(parsed, buf, meta, force ? 'link' : 'auto');
     }
   } catch (e) {
-    xlErr = `Could not read Excel (${e.message || e.name}). Will retry.`;
+    xlErr = readErr(e);
     if (force) toast(xlErr);
   } finally {
     busy = false;
@@ -357,8 +505,11 @@ async function tick() {
     const f = await H.getFile();
     if (!S.xl || f.lastModified !== S.xl.mtime || f.size !== S.xl.size) await pullXl(false);
     else if (pendingCount() && S.xl.write && Date.now() - lastTry > 15000) await pushXl();
-  } catch {
-    /* next tick */
+  } catch (e) {
+    if (e.name === 'NotFoundError' && xlErr !== readErr(e)) {
+      xlErr = readErr(e);
+      refresh();
+    }
   }
 }
 /** After any change to loans: save, redraw, and queue a write to the linked file. */
@@ -384,6 +535,8 @@ async function uploadXl(file) {
     return toast(`Could not read that workbook${e && /sheets/.test(e.message) ? ` (${e.message})` : ''}. Nothing was changed.`);
   }
   if (!parsed.loans.length) return toast('No loan sheets found. Each sheet needs No, Name, Work, Native, Amount, Date in row 1. Nothing was changed.');
+  if (!(await admitBook(parsed, file.name))) return;
+  await idle();
   ingest(parsed, buf, { mtime: file.lastModified, size: file.size, hash: '' }, 'upload', file.name);
 }
 

@@ -9,7 +9,7 @@ import {
   MODES, MODE_LABEL, FIELDS, addPayment, calc, checkPayment, cleanLine, cleanPhone, cleanText, dayStats,
   livePairs, livePays, multiLoans, nextLoanNo, paidOn, pick, series, sortLoans, voidPayment,
 } from '../core/model.js';
-import { addNewLoans, applyDateFixes, isDirty, pendingEntries, planSync, sameMultiset } from '../core/merge.js';
+import { addNewLoans, applyDateFixes, isDirty, pendingEntries, planSync, sameBook, sameMultiset } from '../core/merge.js';
 import { reconcile } from '../core/integrity.js';
 import { applyToWorkbook, checkXlsxBytes, checkXlsxFile, formulaSafe, parseWorkbook } from '../core/excel.js';
 import { TPL_EN, TPL_TA, cleanSettings, cleanState } from '../core/state.js';
@@ -288,7 +288,7 @@ async function auditAll() {
 const ACT = {
   PAYMENT: 'Payment', VOID: 'Voided payment', CORRECT: 'Corrected payment', LOAN_ADD: 'Loan added', LOAN_EDIT: 'Loan edited',
   LOAN_DELETE: 'Loan deleted', SYNC_IN: 'Excel → app', SYNC_OUT: 'App → Excel', IMPORT: 'Excel imported', RESTORE: 'Backup restored',
-  BACKUP: 'Backup', EXPORT: 'Export', SETTINGS: 'Settings', PIN: 'PIN', REVIEW: 'Excel review', LEGACY: 'Earlier activity',
+  BACKUP: 'Backup', EXPORT: 'Export', SETTINGS: 'Settings', PIN: 'PIN', REVIEW: 'Excel review', LEGACY: 'Earlier activity', CLEAR: 'App cleared', UNDO: 'Brought back',
 };
 
 /* Rolling Excel backups: VSM_Finance_YYYY-MM-DD_HH-mm-ss.xlsx, the newest 20 kept. */

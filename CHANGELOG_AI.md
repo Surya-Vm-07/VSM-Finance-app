@@ -5,6 +5,21 @@ and anything left open. Gemini review outcomes are recorded here too, prefixed *
 
 ---
 
+## 2026-12-26 (3) · Claude Code · Loan Desk: unlink clears, one book at a time, permission by itself
+
+**Asked:** no trouble with reconnect and link; unlinking should clear all data, and a new sheet should then fill the app.
+The developer confirmed all 240 loans show after linking the current file.
+
+**Done** (E9–E10 in AUDIT_REPORT.md §8.2)
+- Unlink clears the app after a question, offers to save waiting entries first, keeps one copy with Bring back / Delete.
+- A different book replaces the loans instead of merging by number; a newer copy of the same book updates with no question.
+- The first click after opening asks for file permission by itself. A moved or renamed file gets a clear message.
+
+**Verified:** typecheck; `npm test` 328/328; acceptance 124/124; e2e with a new part using real browser file handles.
+Not tested in Opera GX, the developer's browser.
+
+---
+
 ## 2026-12-26 (2) · Claude Code · Loan Desk: fitted to the developer's real workbook
 
 **Asked:** loans after 326 still missing; the developer sent the workbook and asked to fit the app to it.

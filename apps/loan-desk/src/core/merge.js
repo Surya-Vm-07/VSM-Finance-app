@@ -206,3 +206,21 @@ export function applyDateFixes(state, fixes) {
   }
   return { loans, base };
 }
+
+/**
+ * Is an incoming workbook another copy of the book the app already holds, or a different book?
+ * Loans are matched by sheet number, so two different books must never be merged: #101 in one is not #101
+ * in the other. Same book = at least half of the shared sheets carry the same borrower or the same loan.
+ */
+export function sameBook(state, incoming) {
+  const known = state.loans.filter((l) => state.base[l.id]);
+  if (!known.length) return !state.loans.length || !incoming.some((N) => state.loans.some((l) => l.id === N.id));
+  const byId = new Map(incoming.map((N) => [N.id, N]));
+  const norm = (t) => String(t).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const shared = known.filter((l) => byId.has(l.id));
+  const same = shared.filter((l) => {
+    const N = byId.get(l.id);
+    return norm(N.name) === norm(l.name) || (N.start === l.start && N.principal === l.principal);
+  });
+  return shared.length > 0 && same.length * 2 >= shared.length;
+}
